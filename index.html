@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<title>Bajas-Scanner</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Bajas">
+<meta name="theme-color" content="#0b2a33">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --sea:#0b2a33;--deep:#061a20;--panel:#0f3440;--line:#1d4e5c;
+  --ink:#e8f4f2;--mute:#8fb3b4;--foam:#39d5c4;--coral:#ff6a3d;--warn:#ffcf4a;
+  --safe-t:env(safe-area-inset-top,0px);--safe-b:env(safe-area-inset-bottom,0px);
+  --safe-l:env(safe-area-inset-left,0px);--safe-r:env(safe-area-inset-right,0px);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--deep);color:var(--ink);font:16px/1.45 Barlow,system-ui,sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+#app{position:fixed;inset:0;display:grid;grid-template-rows:1fr auto}
+#mapwrap{position:relative;min-height:0}
+#map{position:absolute;inset:0;background:#0a2229}
+.leaflet-container{background:#0a2229;font:inherit}
+.leaflet-control-attribution{font-size:10px;background:rgba(6,26,32,.7)!important;color:var(--mute)}
+.leaflet-control-attribution a{color:var(--mute)}
+
+/* HUD */
+#hud{position:absolute;z-index:500;left:0;right:0;top:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1px;
+  padding:calc(var(--safe-t) + 6px) calc(var(--safe-r) + 8px) 6px calc(var(--safe-l) + 8px);
+  background:linear-gradient(rgba(6,26,32,.95),rgba(6,26,32,.82));border-bottom:1px solid var(--line)}
+.hv{text-align:center;padding:2px 0}
+.hv b{display:block;font:700 26px/1 'Barlow Condensed',sans-serif;letter-spacing:.2px;font-variant-numeric:tabular-nums}
+.hv small{display:block;font-size:12px;color:var(--mute);margin-top:2px}
+.hv.bad b{color:var(--coral)}.hv.ok b{color:var(--foam)}
+
+#guide{position:absolute;z-index:500;left:calc(var(--safe-l) + 10px);right:calc(var(--safe-r) + 140px);top:calc(var(--safe-t) + 70px);
+  background:rgba(6,26,32,.9);border:1px solid var(--line);border-radius:12px;padding:8px 12px;display:flex;align-items:center;gap:10px}
+#guide svg{flex:none;width:38px;height:38px}
+#gtxt b{display:block;font:700 22px/1.05 'Barlow Condensed',sans-serif}
+#gtxt span{font-size:13px;color:var(--mute)}
+
+#pip{position:absolute;z-index:500;right:calc(var(--safe-r) + 10px);top:calc(var(--safe-t) + 70px);width:120px;aspect-ratio:4/3;border-radius:10px;overflow:hidden;
+  border:2px solid var(--line);background:#000}
+#pip video{width:100%;height:100%;object-fit:cover;display:block}
+#pip .rec{position:absolute;left:6px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 3px rgba(255,106,61,.3)}
+
+#flash{position:absolute;z-index:600;left:50%;top:45%;transform:translate(-50%,-50%);background:var(--coral);color:#1a0a05;
+  font:700 30px/1 'Barlow Condensed',sans-serif;padding:14px 22px;border-radius:14px;pointer-events:none;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+
+.mapbtns{position:absolute;z-index:500;right:calc(var(--safe-r) + 10px);bottom:12px;display:grid;gap:8px}
+.round{width:48px;height:48px;border-radius:50%;border:1px solid var(--line);background:rgba(6,26,32,.92);display:grid;place-items:center;cursor:pointer}
+.round svg{width:24px;height:24px}
+.round.on{border-color:var(--foam);color:var(--foam)}
+
+#banner{position:absolute;z-index:550;left:10px;right:10px;bottom:72px;background:var(--warn);color:#211a00;border-radius:10px;padding:10px 12px;font-weight:600;font-size:15px}
+
+/* Sheet */
+#sheet{background:var(--sea);border-top:1px solid var(--line);max-height:48vh;display:grid;grid-template-rows:auto 1fr;
+  padding-bottom:var(--safe-b)}
+nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid var(--line);padding:0 calc(var(--safe-r)) 0 calc(var(--safe-l))}
+nav button{background:none;border:0;padding:12px 4px 10px;font:600 17px 'Barlow Condensed',sans-serif;color:var(--mute);border-bottom:3px solid transparent;cursor:pointer}
+nav button.on{color:var(--ink);border-bottom-color:var(--foam)}
+.panels{overflow:auto;-webkit-overflow-scrolling:touch}
+.panel{padding:14px max(16px,calc(var(--safe-r) + 12px)) 18px max(16px,calc(var(--safe-l) + 12px));display:grid;gap:14px}
+.panel p{margin:0;color:var(--mute);font-size:15px}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>*{flex:1 1 140px}
+.btn{min-height:50px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:10px 14px;font-weight:600;cursor:pointer;text-align:center}
+.btn:active{transform:translateY(1px)}
+.btn.pri{background:var(--foam);border-color:var(--foam);color:#04211d}
+.btn.hot{background:var(--coral);border-color:var(--coral);color:#250b02}
+.btn.big{min-height:64px;font:700 24px/1 'Barlow Condensed',sans-serif}
+.btn:disabled{opacity:.45}
+label.f{display:grid;gap:6px;font-size:15px}
+label.f .lt{display:flex;justify-content:space-between;gap:8px}
+label.f .lt b{font:700 18px 'Barlow Condensed',sans-serif;color:var(--foam);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;height:32px;accent-color:var(--foam)}
+input[type=number],select{min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--deep);padding:8px 10px;font-size:16px;width:100%}
+.check{display:flex;align-items:center;gap:10px;font-size:15px}
+.check input{width:24px;height:24px;accent-color:var(--foam)}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.stat{background:var(--deep);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.stat b{display:block;font:700 22px 'Barlow Condensed',sans-serif;font-variant-numeric:tabular-nums}
+.stat small{color:var(--mute);font-size:12px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
+.prog{height:10px;border-radius:5px;background:var(--deep);overflow:hidden;border:1px solid var(--line)}
+.prog i{display:block;height:100%;width:0;background:var(--foam)}
+.note{font-size:14px;color:var(--mute);border-left:3px solid var(--line);padding-left:10px}
+
+/* Calibration overlay */
+#calib{position:fixed;inset:0;z-index:1000;background:#000;display:grid;grid-template-rows:1fr auto}
+#cview{position:relative;min-height:0;touch-action:none}
+#cview video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+#cview canvas{position:absolute;inset:0;width:100%;height:100%}
+#chelp{position:absolute;left:10px;right:10px;top:calc(var(--safe-t) + 10px);background:rgba(6,26,32,.88);border-radius:10px;padding:8px 12px;font-size:14px;color:var(--ink)}
+#cctl{background:var(--sea);border-top:1px solid var(--line);padding:12px max(16px,calc(var(--safe-r) + 12px)) calc(var(--safe-b) + 12px) max(16px,calc(var(--safe-l) + 12px));display:grid;gap:10px;max-height:45vh;overflow:auto}
+
+@media (orientation:landscape) and (min-width:700px){
+  #app{grid-template-rows:1fr;grid-template-columns:1fr 380px}
+  #sheet{max-height:none;border-top:0;border-left:1px solid var(--line);padding-top:var(--safe-t)}
+  #calib{grid-template-rows:1fr;grid-template-columns:1fr 360px}
+  #cctl{max-height:none;border-top:0;border-left:1px solid var(--line)}
+}
+.coord{font-family:ui-monospace,Menlo,monospace;font-size:13px;color:var(--mute)}
+.mk{background:var(--coral);color:#250b02;border-radius:50%;width:26px;height:26px;display:grid;place-items:center;font:700 13px 'Barlow Condensed',sans-serif;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.5)}
+.mk.auto{background:var(--warn)}
+.leaflet-popup-content-wrapper,.leaflet-popup-tip{background:var(--sea);color:var(--ink)}
+.leaflet-popup-content{margin:10px 12px;font-size:14px}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="mapwrap">
+    <div id="map"></div>
+    <div id="hud">
+      <div class="hv" id="hGps"><b>–</b><small>GPS</small></div>
+      <div class="hv" id="hSpd"><b>–</b><small>Fahrt kn</small></div>
+      <div class="hv" id="hDep"><b>–</b><small>Tiefe m (Bild)</small></div>
+      <div class="hv" id="hCov"><b>–</b><small>abgefahren</small></div>
+    </div>
+    <div id="guide" hidden>
+      <svg viewBox="0 0 40 40" id="garrow"><circle cx="20" cy="20" r="19" fill="#0f3440" stroke="#1d4e5c"/><path id="gpath" d="M20 8 L30 26 L20 21 L10 26 Z" fill="#ff6a3d"/></svg>
+      <div id="gtxt"><b>–</b><span>–</span></div>
+    </div>
+    <div id="pip" hidden><video id="cam" playsinline muted autoplay></video><i class="rec" id="recdot" hidden></i></div>
+    <div id="flash" hidden>BAJA!</div>
+    <div id="banner" hidden></div>
+    <div class="mapbtns">
+      <button class="round on" id="bFollow" title="Karte folgt dem Boot" aria-label="Karte folgt dem Boot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg></button>
+      <button class="round" id="bLayer" title="Kartenart wechseln" aria-label="Kartenart wechseln"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3 2 8l10 5 10-5-10-5Z"/><path d="m2 13 10 5 10-5"/></svg></button>
+    </div>
+  </div>
+
+  <section id="sheet">
+    <nav>
+      <button data-tab="feld" class="on">Feld</button>
+      <button data-tab="plotter">Plotter</button>
+      <button data-tab="fahren">Fahren</button>
+      <button data-tab="daten">Daten</button>
+    </nav>
+    <div class="panels">
+      <!-- FELD -->
+      <div class="panel" id="p-feld">
+        <p id="feldHint">Tipp auf die Karte, wo die Mitte vom Feld sein soll. Oder nimm deine aktuelle Position.</p>
+        <div class="row">
+          <button class="btn" id="bHere">Mitte = meine Position</button>
+        </div>
+        <div class="row">
+          <button class="btn" id="bPresetCoarse">Grob suchen<br><small>500 m, Bahnen 15 m</small></button>
+          <button class="btn" id="bPresetFine">Fein kartieren<br><small>150 m, Bahnen 4 m</small></button>
+        </div>
+        <label class="f"><span class="lt">Feldgröße <b id="vSize">150 m</b></span><input type="range" id="iSize" min="30" max="1000" step="10" value="150"></label>
+        <label class="f"><span class="lt">Abstand der Bahnen <b id="vSpacing">5 m</b></span><input type="range" id="iSpacing" min="2" max="30" step="1" value="5"></label>
+        <label class="f"><span class="lt">Richtung der Bahnen <b id="vRot">0°</b></span><input type="range" id="iRot" min="0" max="179" step="1" value="0"></label>
+        <div class="stats">
+          <div class="stat"><b id="sLanes">–</b><small>Bahnen</small></div>
+          <div class="stat"><b id="sDist">–</b><small>Strecke</small></div>
+          <div class="stat"><b id="sTime">–</b><small>bei 2,5 kn</small></div>
+        </div>
+        <p class="note">Tipp: Bahnen gegen oder mit dem Wind legen, dann driftest du weniger seitlich weg.</p>
+      </div>
+
+      <!-- PLOTTER -->
+      <div class="panel" id="p-plotter" hidden>
+        <p>Das Handy hängt fest vor dem Garmin und filmt den Bildschirm. Einmal einrichten, dann merkt sich die App alles.</p>
+        <div class="row"><button class="btn pri" id="bCam">Kamera starten</button><button class="btn" id="bCalib">Sonarbild markieren</button></div>
+        <div class="stats">
+          <div class="stat"><b id="sCam">aus</b><small>Kamera</small></div>
+          <div class="stat"><b id="sRect">fehlt</b><small>Sonarbereich</small></div>
+          <div class="stat"><b id="sRange">60 m</b><small>Skala unten</small></div>
+        </div>
+        <p class="note">Wichtig für saubere Bilder: Auto-Helligkeit am Handy aus, Farbpalette, Gain und Tiefenbereich am Garmin nicht mehr verstellen, Bildschirm nicht sperren.</p>
+      </div>
+
+      <!-- FAHREN -->
+      <div class="panel" id="p-fahren" hidden>
+        <div class="row">
+          <button class="btn pri big" id="bRec">Aufnahme starten</button>
+          <button class="btn hot big" id="bMark">Markieren</button>
+        </div>
+        <div class="stats">
+          <div class="stat"><b id="sDur">0:00</b><small>Dauer</small></div>
+          <div class="stat"><b id="sFrames">0</b><small>Bilder</small></div>
+          <div class="stat"><b id="sMarks">0</b><small>Marken</small></div>
+        </div>
+        <label class="check"><input type="checkbox" id="iAuto" checked> Automatisch markieren, wenn der Grund plötzlich steigt</label>
+        <label class="f"><span class="lt">Ab wie viel Meter Anstieg <b id="vAutoThr">2 m</b></span><input type="range" id="iAutoThr" min="1" max="10" step="0.5" value="2"></label>
+        <h3>Einstellungen</h3>
+        <div class="grid2">
+          <label class="f">Geber hinter dem Handy (m)<input type="number" id="iOff" min="0" max="10" step="0.1" value="2.5" inputmode="decimal"></label>
+          <label class="f">Echolot-Breite am Grund (m)<input type="number" id="iSwath" min="1" max="30" step="0.5" value="5" inputmode="decimal"></label>
+          <label class="f">Foto alle<select id="iEvery"><option value="1">1 Sekunde</option><option value="2" selected>2 Sekunden</option><option value="3">3 Sekunden</option><option value="5">5 Sekunden</option></select></label>
+          <label class="f">Ton bei Marke<select id="iBeep"><option value="1" selected>an</option><option value="0">aus</option></select></label>
+        </div>
+        <p class="note">Echolot-Breite: Faustregel Tiefe geteilt durch 3. Auf 20 m also etwa 7 m. Das Sonarbild läuft von rechts nach links, deshalb reicht ein Foto alle 2 Sekunden, ohne dass etwas fehlt.</p>
+      </div>
+
+      <!-- DATEN -->
+      <div class="panel" id="p-daten" hidden>
+        <div class="stats">
+          <div class="stat"><b id="dRows">0</b><small>Messpunkte</small></div>
+          <div class="stat"><b id="dFrames">0</b><small>Bilder</small></div>
+          <div class="stat"><b id="dSize">–</b><small>Speicher</small></div>
+        </div>
+        <button class="btn pri" id="bZip">Alles exportieren (ZIP mit Bildern)</button>
+        <div class="row">
+          <button class="btn" id="bZipLite">Nur Track + Marken</button>
+          <button class="btn" id="bGpx">Marken als GPX</button>
+        </div>
+        <div class="prog" id="prog" hidden><i></i></div>
+        <p id="expMsg" class="note">Die ZIP-Datei schickst du Claude in den Chat. Daraus wird die Karte mit allen Bajas. Die GPX-Datei kannst du in Navionics, ActiveCaptain oder per microSD in den Garmin laden.</p>
+        <h3>Neue Aufnahme</h3>
+        <button class="btn" id="bClear">Aufnahme löschen und neu anfangen</button>
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- Calibration -->
+<div id="calib" hidden>
+  <div id="cview">
+    <canvas id="ccan"></canvas>
+    <div id="chelp">Zieh mit dem Finger ein Rechteck über das Sonarbild. Oben genau an der Wasseroberfläche, unten am unteren Bildrand, rechts direkt links neben der Tiefenskala. Die gelben Punkte zeigen, wo die App den Grund erkennt.</div>
+  </div>
+  <div id="cctl">
+    <label class="f">Tiefe am unteren Rand der Skala (m)<input type="number" id="iRange" min="2" max="1500" step="1" value="60" inputmode="numeric"></label>
+    <label class="f"><span class="lt">Empfindlichkeit <b id="vThr">60</b></span><input type="range" id="iThr" min="15" max="200" step="1" value="60"></label>
+    <label class="f"><span class="lt">Oben ignorieren (Oberflächenrauschen) <b id="vSkip">6 %</b></span><input type="range" id="iSkip" min="0" max="30" step="1" value="6"></label>
+    <div class="row"><button class="btn pri" id="bCalibDone">Fertig</button></div>
+  </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script>
+(()=>{
+'use strict';
+const VERSION='1.0';
+const $=id=>document.getElementById(id);
+const D2R=Math.PI/180, KLAT=110540;
+const pad=(n,l=6)=>String(n).padStart(l,'0');
+const fmt=(x,d=1)=>x==null||!isFinite(x)?'–':x.toFixed(d).replace('.',',');
+
+/* ---------- Settings ---------- */
+const DEF={field:null,cal:{rect:null,range:60,skip:6,thr:60},off:2.5,every:2,swath:5,autoMark:true,autoThr:2,beep:true,follow:true,layer:0};
+let cfg;
+try{cfg=Object.assign({},DEF,JSON.parse(localStorage.getItem('bajas.cfg')||'{}'));cfg.cal=Object.assign({},DEF.cal,cfg.cal||{})}catch(e){cfg=structuredClone(DEF)}
+const saveCfg=()=>{try{localStorage.setItem('bajas.cfg',JSON.stringify(cfg))}catch(e){}};
+
+/* ---------- IndexedDB ---------- */
+const DB={db:null,
+  open(){return new Promise((res,rej)=>{const r=indexedDB.open('bajas-scanner',1);
+    r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('frames');d.createObjectStore('kv')};
+    r.onsuccess=()=>{this.db=r.result;res()};r.onerror=()=>rej(r.error)})},
+  tx(store,mode,fn){return new Promise((res,rej)=>{const t=this.db.transaction(store,mode);const s=t.objectStore(store);let out;const q=fn(s);if(q)q.onsuccess=()=>{out=q.result};t.oncomplete=()=>res(out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)})},
+  put(store,key,val){return this.tx(store,'readwrite',s=>s.put(val,key))},
+  get(store,key){return this.tx(store,'readonly',s=>s.get(key))},
+  clear(store){return this.tx(store,'readwrite',s=>s.clear())}
+};
+
+/* ---------- Session ---------- */
+let ses={id:Date.now(),rows:[],marks:[],frames:0,seg:0,bytes:0};
+let recording=false, recStart=0, recAccum=0, dirty=false;
+async function saveSession(){if(!DB.db)return;try{await DB.put('kv','session',ses);dirty=false}catch(e){showBanner('Speichern fehlgeschlagen: '+e.message)}}
+
+/* ---------- Map ---------- */
+const map=L.map('map',{zoomControl:false,zoomAnimation:false,markerZoomAnimation:false,fadeAnimation:false,attributionControl:true,maxZoom:21}).setView([28.856,-13.845],14);
+const layers=[
+  L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxNativeZoom:19,maxZoom:21,attribution:'Esri World Imagery'}),
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxNativeZoom:19,maxZoom:21,attribution:'© OpenStreetMap'})
+];
+let curLayer=layers[cfg.layer%2].addTo(map);
+$('bLayer').onclick=()=>{map.removeLayer(curLayer);cfg.layer=(cfg.layer+1)%2;curLayer=layers[cfg.layer].addTo(map);saveCfg()};
+$('bFollow').classList.toggle('on',cfg.follow);
+$('bFollow').onclick=()=>{cfg.follow=!cfg.follow;$('bFollow').classList.toggle('on',cfg.follow);saveCfg();if(cfg.follow&&fix)map.panTo([fix.lat,fix.lon])};
+map.on('dragstart',()=>{if(cfg.follow){cfg.follow=false;$('bFollow').classList.remove('on');saveCfg()}});
+
+/* ---------- Field geometry ---------- */
+const F=()=>cfg.field;
+const klon=()=>111320*Math.cos(F().lat*D2R);
+function toLocal(lat,lon){const f=F(),dx=(lon-f.lon)*klon(),dy=(lat-f.lat)*KLAT,h=f.rot*D2R;return{v:dx*Math.cos(h)-dy*Math.sin(h),u:dx*Math.sin(h)+dy*Math.cos(h)}}
+function fromLocal(v,u){const f=F(),h=f.rot*D2R,dx=u*Math.sin(h)+v*Math.cos(h),dy=u*Math.cos(h)-v*Math.sin(h);return[f.lat+dy/KLAT,f.lon+dx/klon()]}
+function laneVs(){const f=F();const n=Math.max(1,Math.floor(f.size/f.spacing));const used=(n-1)*f.spacing;const out=[];for(let k=0;k<n;k++)out.push(-used/2+k*f.spacing);return out}
+
+/* ---------- Coverage grid ---------- */
+let G={N:0,cell:1,grid:null,img:null,off:null,count:0,dirtyImg:false};
+const UNC=[255,106,61,60], COV=[57,213,196,120];
+function resetGrid(){
+  if(!F()){G.grid=null;return}
+  const S=F().size;G.cell=Math.max(1,S/250);G.N=Math.ceil(S/G.cell);
+  G.grid=new Uint8Array(G.N*G.N);G.count=0;
+  G.off=document.createElement('canvas');G.off.width=G.off.height=G.N;
+  const ctx=G.off.getContext('2d');G.img=ctx.createImageData(G.N,G.N);
+  const d=G.img.data;for(let i=0;i<G.N*G.N;i++){d.set(UNC,i*4)}
+  G.dirtyImg=true;
+}
+function stamp(v,u){
+  const S=F().size,R=cfg.swath/2,c=G.cell,N=G.N;
+  const i0=Math.max(0,Math.floor((v-R+S/2)/c)),i1=Math.min(N-1,Math.floor((v+R+S/2)/c));
+  const j0=Math.max(0,Math.floor((S/2-u-R)/c)),j1=Math.min(N-1,Math.floor((S/2-u+R)/c));
+  for(let j=j0;j<=j1;j++){const cu=S/2-(j+.5)*c;for(let i=i0;i<=i1;i++){
+    const k=j*N+i;if(G.grid[k])continue;const cv=-S/2+(i+.5)*c;
+    if((cv-v)**2+(cu-u)**2<=R*R){G.grid[k]=1;G.count++;G.img.data.set(COV,k*4);G.dirtyImg=true}}}
+}
+function stampSeg(a,b){
+  const pa=toLocal(a.tlat,a.tlon),pb=toLocal(b.tlat,b.tlon);
+  const len=Math.hypot(pb.v-pa.v,pb.u-pa.u);if(len>25)return;
+  const steps=Math.max(1,Math.ceil(len/(G.cell*.5)));
+  for(let s=0;s<=steps;s++){const t=s/steps;stamp(pa.v+(pb.v-pa.v)*t,pa.u+(pb.u-pa.u)*t)}
+}
+const okPair=(a,b)=>a&&b&&a.seg===b.seg&&b.t-a.t<5000&&a.acc<=20&&b.acc<=20&&a.tlat!=null&&b.tlat!=null;
+function rebuildCoverage(){
+  resetGrid();if(!G.grid)return;
+  for(let i=1;i<ses.rows.length;i++)if(okPair(ses.rows[i-1],ses.rows[i]))stampSeg(ses.rows[i-1],ses.rows[i]);
+  drawCov();updateCovStats();
+}
+function laneFrac(v){const S=F().size,i=Math.floor((v+S/2)/G.cell);if(i<0||i>=G.N)return 0;let c=0;for(let j=0;j<G.N;j++)c+=G.grid[j*G.N+i];return c/G.N}
+
+const CovLayer=L.Layer.extend({
+  onAdd(m){this._c=L.DomUtil.create('canvas','');this._c.style.pointerEvents='none';m.getPanes().overlayPane.appendChild(this._c);m.on('move zoom resize viewreset',drawCov);drawCov()},
+  onRemove(m){this._c.remove();m.off('move zoom resize viewreset',drawCov)}
+});
+const cov=new CovLayer();cov.addTo(map);
+function drawCov(){
+  const c=cov._c;if(!c)return;const sz=map.getSize(),dpr=window.devicePixelRatio||1;
+  if(c.width!==sz.x*dpr||c.height!==sz.y*dpr){c.width=sz.x*dpr;c.height=sz.y*dpr;c.style.width=sz.x+'px';c.style.height=sz.y+'px'}
+  L.DomUtil.setPosition(c,map.containerPointToLayerPoint([0,0]));
+  const ctx=c.getContext('2d');ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,c.width,c.height);
+  if(!F()||!G.grid)return;
+  if(G.dirtyImg){G.off.getContext('2d').putImageData(G.img,0,0);G.dirtyImg=false}
+  const S=F().size,N=G.N;
+  const sp=(v,u)=>map.latLngToContainerPoint(fromLocal(v,u));
+  const P0=sp(-S/2,S/2),Pr=sp(-S/2+N*G.cell,S/2),Pb=sp(-S/2,S/2-N*G.cell);
+  const ax=(Pr.x-P0.x)/N,ay=(Pr.y-P0.y)/N,bx=(Pb.x-P0.x)/N,by=(Pb.y-P0.y)/N;
+  ctx.imageSmoothingEnabled=true;
+  ctx.setTransform(dpr*ax,dpr*ay,dpr*bx,dpr*by,dpr*P0.x,dpr*P0.y);
+  ctx.drawImage(G.off,0,0);
+}
+
+/* field vector layers */
+let fieldGroup=L.layerGroup().addTo(map), laneLines=[], nextLane=-1;
+function drawField(){
+  fieldGroup.clearLayers();laneLines=[];nextLane=-1;
+  if(!F())return;
+  const S=F().size,h=S/2;
+  L.polygon([fromLocal(-h,h),fromLocal(h,h),fromLocal(h,-h),fromLocal(-h,-h)],{color:'#e8f4f2',weight:2,fill:false,dashArray:'6 6',interactive:false}).addTo(fieldGroup);
+  const vs=laneVs();
+  if(vs.length<=150)vs.forEach(v=>{laneLines.push(L.polyline([fromLocal(v,-h),fromLocal(v,h)],{color:'#e8f4f2',weight:1,opacity:.35,interactive:false}).addTo(fieldGroup))});
+  L.circleMarker([F().lat,F().lon],{radius:4,color:'#fff',weight:2,fillColor:'#ff6a3d',fillOpacity:1,interactive:false}).addTo(fieldGroup);
+}
+function fieldStats(){
+  if(!F()){['sLanes','sDist','sTime'].forEach(i=>$(i).textContent='–');return}
+  const f=F(),n=laneVs().length,dist=n*f.size+(n-1)*f.spacing,t=dist/(2.5*0.5144);
+  $('sLanes').textContent=n;$('sDist').textContent=dist>=1000?fmt(dist/1000,1)+' km':Math.round(dist)+' m';
+  $('sTime').textContent=t>=3600?Math.floor(t/3600)+' h '+Math.round(t%3600/60)+' min':Math.round(t/60)+' min';
+}
+function syncFieldInputs(){
+  const f=F()||{size:+$('iSize').value,spacing:+$('iSpacing').value,rot:+$('iRot').value};
+  $('iSize').value=f.size;$('iSpacing').value=f.spacing;$('iRot').value=f.rot;
+  $('vSize').textContent=f.size+' m';$('vSpacing').textContent=f.spacing+' m';$('vRot').textContent=f.rot+'°';
+  $('feldHint').textContent=F()?'Feld steht. Tippen auf die Karte verschiebt die Mitte.':'Tipp auf die Karte, wo die Mitte vom Feld sein soll. Oder nimm deine aktuelle Position.';
+}
+function setField(patch){
+  const base=F()||{lat:map.getCenter().lat,lon:map.getCenter().lng,size:+$('iSize').value,spacing:+$('iSpacing').value,rot:+$('iRot').value};
+  cfg.field=Object.assign({},base,patch);saveCfg();syncFieldInputs();drawField();rebuildCoverage();fieldStats();
+}
+map.on('click',e=>{if(tab==='feld')setField({lat:e.latlng.lat,lon:e.latlng.lng})});
+$('bHere').onclick=()=>{if(!fix)return showBanner('Noch kein GPS. Kurz warten, unter freiem Himmel geht es schneller.',4000);setField({lat:fix.lat,lon:fix.lon});map.setView([fix.lat,fix.lon],Math.max(map.getZoom(),17))};
+$('bPresetCoarse').onclick=()=>{setField({size:500,spacing:15});fitField()};
+$('bPresetFine').onclick=()=>{setField({size:150,spacing:4});cfg.swath=Math.max(cfg.swath,4);$('iSwath').value=cfg.swath;saveCfg();fitField()};
+function fitField(){if(!F())return;const h=F().size/2;map.fitBounds(L.latLngBounds([fromLocal(-h,h),fromLocal(h,-h),fromLocal(h,h),fromLocal(-h,-h)]),{padding:[30,30]})}
+[['iSize','size'],['iSpacing','spacing'],['iRot','rot']].forEach(([id,k])=>{
+  $(id).oninput=()=>{const v=+$(id).value;$('v'+id.slice(1)).textContent=v+(k==='rot'?'°':' m');if(F())setField({[k]:v});else fieldStats()};
+});
+
+/* ---------- GPS ---------- */
+let fix=null, lastPos=null, heading=null;
+const boatIcon=L.divIcon({className:'',iconSize:[34,34],iconAnchor:[17,17],html:'<svg id="boatsvg" viewBox="0 0 34 34" width="34" height="34"><path d="M17 3 L26 29 L17 23 L8 29 Z" fill="#39d5c4" stroke="#061a20" stroke-width="2"/></svg>'});
+const boat=L.marker([0,0],{icon:boatIcon,interactive:false,zIndexOffset:1000});
+const accCircle=L.circle([0,0],{radius:5,color:'#39d5c4',weight:1,fillOpacity:.08,interactive:false});
+function bearing(a,b){const y=Math.sin((b.lon-a.lon)*D2R)*Math.cos(b.lat*D2R),x=Math.cos(a.lat*D2R)*Math.sin(b.lat*D2R)-Math.sin(a.lat*D2R)*Math.cos(b.lat*D2R)*Math.cos((b.lon-a.lon)*D2R);return(Math.atan2(y,x)/D2R+360)%360}
+function dist(a,b){return Math.hypot((b.lon-a.lon)*111320*Math.cos(a.lat*D2R),(b.lat-a.lat)*KLAT)}
+function onPos(p){
+  const c=p.coords;fix={lat:c.latitude,lon:c.longitude,acc:c.accuracy,spd:c.speed,hdg:c.heading,t:p.timestamp||Date.now()};
+  if(c.heading!=null&&isFinite(c.heading)&&(c.speed||0)>0.4)heading=c.heading;
+  else if(lastPos&&dist(lastPos,fix)>3){heading=bearing(lastPos,fix)}
+  if(!lastPos||dist(lastPos,fix)>3)lastPos={lat:fix.lat,lon:fix.lon};
+  if(!map.hasLayer(boat)){boat.addTo(map);accCircle.addTo(map);if(cfg.follow)map.setView([fix.lat,fix.lon],Math.max(map.getZoom(),17))}
+  boat.setLatLng([fix.lat,fix.lon]);accCircle.setLatLng([fix.lat,fix.lon]).setRadius(fix.acc||5);
+  const s=document.getElementById('boatsvg');if(s)s.style.transform=`rotate(${heading||0}deg)`;
+  if(cfg.follow)map.panTo([fix.lat,fix.lon],{animate:false});
+  const hg=$('hGps');hg.querySelector('b').textContent='±'+Math.round(fix.acc)+' m';hg.className='hv '+(fix.acc<=8?'ok':fix.acc>20?'bad':'');
+  $('hSpd').querySelector('b').textContent=fix.spd!=null&&isFinite(fix.spd)?fmt(fix.spd*1.9438,1):'–';
+}
+function startGps(){
+  if(!('geolocation' in navigator))return showBanner('Dieses Gerät hat kein GPS im Browser.');
+  navigator.geolocation.watchPosition(onPos,e=>{if(e.code===3)return;showBanner(e.code===1?'GPS ist blockiert. Erlaube den Standort für diese Seite in den Einstellungen.':'GPS-Fehler: '+e.message,6000)},{enableHighAccuracy:true,maximumAge:0,timeout:20000});
+}
+function transducerPos(){
+  if(!fix)return null;const off=cfg.off||0;if(!off||heading==null)return{lat:fix.lat,lon:fix.lon};
+  const dx=-off*Math.sin(heading*D2R),dy=-off*Math.cos(heading*D2R);
+  return{lat:fix.lat+dy/KLAT,lon:fix.lon+dx/(111320*Math.cos(fix.lat*D2R))};
+}
+
+/* ---------- Camera ---------- */
+const video=$('cam');let stream=null,wantCam=false;
+async function startCam(){
+  wantCam=true;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:1920},height:{ideal:1080}}});
+    video.srcObject=stream;await video.play().catch(()=>{});
+    stream.getVideoTracks()[0].addEventListener('ended',()=>{stream=null;camUi()});
+    $('pip').hidden=false;camUi();
+  }catch(e){showBanner('Kamera geht nicht: '+(e.name==='NotAllowedError'?'Zugriff verweigert. Erlaube die Kamera für diese Seite.':e.message),6000)}
+}
+function camUi(){const on=!!stream&&stream.active;$('sCam').textContent=on?'läuft':'aus';$('bCam').textContent=on?'Kamera läuft':'Kamera starten';$('bCam').disabled=on;
+  $('sRect').textContent=cfg.cal.rect?'gesetzt':'fehlt';$('sRange').textContent=cfg.cal.range+' m'}
+$('bCam').onclick=startCam;
+
+/* crop + detection */
+const crop=document.createElement('canvas'),cctx=crop.getContext('2d',{willReadFrequently:true});
+function cropDims(){const r=cfg.cal.rect,vw=video.videoWidth,vh=video.videoHeight;if(!r||!vw)return null;
+  const sx=r.x0*vw,sy=r.y0*vh,sw=(r.x1-r.x0)*vw,sh=(r.y1-r.y0)*vh;const sc=Math.min(1,720/sw);return{sx,sy,sw,sh,w:Math.max(8,Math.round(sw*sc)),h:Math.max(8,Math.round(sh*sc))}}
+function grabCrop(){const d=cropDims();if(!d||video.readyState<2)return null;
+  if(crop.width!==d.w||crop.height!==d.h){crop.width=d.w;crop.height=d.h}
+  cctx.drawImage(video,d.sx,d.sy,d.sw,d.sh,0,0,d.w,d.h);return d}
+/* returns {frac,hard} for column x of ImageData, or null */
+function detectCol(img,x){
+  const W=img.width,H=img.height,d=img.data,y0=Math.floor(H*cfg.cal.skip/100);
+  const R=new Float32Array(H),Gc=new Float32Array(H),B=new Float32Array(H);
+  const xa=Math.max(0,x-1),xb=Math.min(W-1,x+1);
+  for(let y=0;y<H;y++){let r=0,g=0,b=0,c=0;for(let xx=xa;xx<=xb;xx++){const i=(y*W+xx)*4;r+=d[i];g+=d[i+1];b+=d[i+2];c++}R[y]=r/c;Gc[y]=g/c;B[y]=b/c}
+  const ye=Math.min(H,y0+Math.max(5,Math.floor((H-y0)*.25)));
+  const med=a=>{const s=Array.from(a.slice(y0,ye)).sort((p,q)=>p-q);return s[s.length>>1]||0};
+  const br=med(R),bg=med(Gc),bb=med(B),thr=cfg.cal.thr;
+  const dd=y=>Math.abs(R[y]-br)+Math.abs(Gc[y]-bg)+Math.abs(B[y]-bb);
+  const minRun=Math.max(3,Math.round(H*.02));let run=0,start=-1;
+  for(let y=ye;y<H;y++){if(dd(y)>thr){if(!run)start=y;if(++run>=minRun)break}else run=0}
+  if(run<minRun){ // also search upper band (shallow)
+    run=0;for(let y=y0;y<ye;y++){if(dd(y)>thr*1.5){if(!run)start=y;if(++run>=minRun)break}else run=0}
+    if(run<minRun)return null}
+  let len=0;for(let y=start;y<H&&dd(y)>thr*.6;y++)len++;
+  return{frac:start/H,hard:len/H*100};
+}
+function liveDetect(){const d=grabCrop();if(!d)return null;
+  const x=Math.max(1,Math.round(d.w*.985)-1);const img=cctx.getImageData(x-1,0,3,d.h);const r=detectCol(img,1);
+  return r?{depth:r.frac*cfg.cal.range,hard:r.hard}:null}
+
+/* ---------- Calibration UI ---------- */
+const ccan=$('ccan');let calTimer=null,drag=null;
+function vidBox(){const cw=ccan.clientWidth,ch=ccan.clientHeight,vw=video.videoWidth||16,vh=video.videoHeight||9,s=Math.min(cw/vw,ch/vh);return{x:(cw-vw*s)/2,y:(ch-vh*s)/2,w:vw*s,h:vh*s}}
+function toNorm(e){const r=ccan.getBoundingClientRect(),b=vidBox();return{x:Math.min(1,Math.max(0,(e.clientX-r.left-b.x)/b.w)),y:Math.min(1,Math.max(0,(e.clientY-r.top-b.y)/b.h))}}
+ccan.addEventListener('pointerdown',e=>{ccan.setPointerCapture(e.pointerId);const p=toNorm(e);drag={a:p,b:p}});
+ccan.addEventListener('pointermove',e=>{if(!drag)return;drag.b=toNorm(e);cfg.cal.rect={x0:Math.min(drag.a.x,drag.b.x),y0:Math.min(drag.a.y,drag.b.y),x1:Math.max(drag.a.x,drag.b.x),y1:Math.max(drag.a.y,drag.b.y)}});
+ccan.addEventListener('pointerup',()=>{drag=null;const r=cfg.cal.rect;if(r&&(r.x1-r.x0<.05||r.y1-r.y0<.05))cfg.cal.rect=null;saveCfg()});
+const small=document.createElement('canvas'),sctx=small.getContext('2d',{willReadFrequently:true});
+function drawCalib(){
+  const dpr=window.devicePixelRatio||1,cw=ccan.clientWidth,ch=ccan.clientHeight;
+  if(ccan.width!==cw*dpr){ccan.width=cw*dpr;ccan.height=ch*dpr}
+  const ctx=ccan.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,cw,ch);
+  const r=cfg.cal.rect;if(!r)return;const b=vidBox();
+  const X=x=>b.x+x*b.w,Y=y=>b.y+y*b.h;
+  ctx.fillStyle='rgba(0,0,0,.45)';ctx.beginPath();ctx.rect(0,0,cw,ch);ctx.rect(X(r.x0),Y(r.y0),X(r.x1)-X(r.x0),Y(r.y1)-Y(r.y0));ctx.fill('evenodd');
+  ctx.strokeStyle='#39d5c4';ctx.lineWidth=2;ctx.strokeRect(X(r.x0),Y(r.y0),X(r.x1)-X(r.x0),Y(r.y1)-Y(r.y0));
+  const sy=Y(r.y0)+(Y(r.y1)-Y(r.y0))*cfg.cal.skip/100;ctx.setLineDash([5,5]);ctx.strokeStyle='rgba(255,255,255,.6)';ctx.beginPath();ctx.moveTo(X(r.x0),sy);ctx.lineTo(X(r.x1),sy);ctx.stroke();ctx.setLineDash([]);
+  const d=cropDims();if(!d||video.readyState<2)return;
+  const w=200,h=Math.round(200*d.h/d.w);small.width=w;small.height=h;sctx.drawImage(video,d.sx,d.sy,d.sw,d.sh,0,0,w,h);
+  const img=sctx.getImageData(0,0,w,h);ctx.fillStyle='#ffcf4a';let last=null;
+  for(let x=2;x<w-2;x+=3){const res=detectCol(img,x);if(res){const px=X(r.x0)+(x/w)*(X(r.x1)-X(r.x0)),py=Y(r.y0)+res.frac*(Y(r.y1)-Y(r.y0));ctx.fillRect(px-2,py-2,4,4);last=res}}
+  const live=detectCol(img,Math.round(w*.985)-1);
+  ctx.font='700 20px "Barlow Condensed",sans-serif';ctx.fillStyle='#fff';
+  ctx.fillText(live?'Grund rechts: ca. '+fmt(live.frac*cfg.cal.range,1)+' m':'Grund rechts: nicht erkannt',X(r.x0)+6,Y(r.y1)-8);
+}
+function openCalib(){
+  if(!stream){startCam().then(()=>{if(stream)openCalib()});return}
+  $('calib').hidden=false;$('cview').prepend(video);video.play().catch(()=>{});
+  $('iRange').value=cfg.cal.range;$('iThr').value=cfg.cal.thr;$('vThr').textContent=cfg.cal.thr;$('iSkip').value=cfg.cal.skip;$('vSkip').textContent=cfg.cal.skip+' %';
+  calTimer=setInterval(drawCalib,250);
+}
+function closeCalib(){clearInterval(calTimer);$('calib').hidden=true;$('pip').prepend(video);video.play().catch(()=>{});saveCfg();camUi()}
+$('bCalib').onclick=openCalib;$('bCalibDone').onclick=closeCalib;
+$('iRange').oninput=()=>{const v=+$('iRange').value;if(v>0){cfg.cal.range=v;saveCfg()}};
+$('iThr').oninput=()=>{cfg.cal.thr=+$('iThr').value;$('vThr').textContent=cfg.cal.thr;saveCfg()};
+$('iSkip').oninput=()=>{cfg.cal.skip=+$('iSkip').value;$('vSkip').textContent=cfg.cal.skip+' %';saveCfg()};
+
+/* ---------- Recording ---------- */
+let tickTimer=null,lastFrameAt=0,depthHist=[],lastAutoMark=0,wakeLock=null,audioCtx=null,savingFrames=true;
+async function requestWake(){try{if('wakeLock' in navigator)wakeLock=await navigator.wakeLock.request('screen')}catch(e){}}
+function beep(){if(!cfg.beep||!audioCtx)return;try{const t=audioCtx.currentTime;[0,.18].forEach(dt=>{const o=audioCtx.createOscillator(),g=audioCtx.createGain();o.frequency.value=1046;o.connect(g);g.connect(audioCtx.destination);g.gain.setValueAtTime(.0001,t+dt);g.gain.exponentialRampToValueAtTime(.4,t+dt+.01);g.gain.exponentialRampToValueAtTime(.0001,t+dt+.14);o.start(t+dt);o.stop(t+dt+.15)})}catch(e){}}
+function startRec(){
+  if(!fix)return showBanner('Warte noch auf GPS, dann nochmal starten.',4000);
+  if(!audioCtx){try{audioCtx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}else audioCtx.resume?.();
+  if(!stream||!cfg.cal.rect)showBanner('Kamera oder Sonarbereich fehlt. Aufgenommen wird nur die Spur, ohne Bilder.',5000);
+  navigator.storage?.persist?.().catch(()=>{});
+  recording=true;ses.seg++;recStart=Date.now();lastFrameAt=0;depthHist=[];requestWake();
+  tickTimer=setInterval(tick,500);recUi();
+}
+function stopRec(){recording=false;recAccum+=Date.now()-recStart;clearInterval(tickTimer);try{wakeLock?.release()}catch(e){}wakeLock=null;saveSession();recUi()}
+function recUi(){$('bRec').textContent=recording?'Stopp':'Aufnahme starten';$('bRec').classList.toggle('pri',!recording);$('bRec').classList.toggle('hot',recording);
+  $('recdot').hidden=!recording;$('guide').hidden=!(recording&&F())}
+$('bRec').onclick=()=>recording?stopRec():startRec();
+
+function median(a){const s=[...a].sort((x,y)=>x-y);return s.length?s[s.length>>1]:NaN}
+function tick(){
+  const now=Date.now();
+  if(!fix||now-fix.t>6000){$('hGps').className='hv bad';}
+  const tp=transducerPos();
+  let det=null;if(stream&&cfg.cal.rect)det=liveDetect();
+  let fnum='';
+  if(det||(stream&&cfg.cal.rect&&video.readyState>=2)){
+    if(savingFrames&&now-lastFrameAt>=cfg.every*1000&&crop.width>8){
+      lastFrameAt=now;fnum=++ses.frames;const n=fnum;
+      crop.toBlob(b=>{if(!b)return;ses.bytes+=b.size;DB.put('frames',n,b).catch(e=>{savingFrames=false;showBanner('Speicher voll, es werden keine Bilder mehr gespeichert. Exportier die Daten.')})},'image/jpeg',.72);
+    }
+  }
+  const row={t:now,lat:fix?.lat,lon:fix?.lon,acc:fix?Math.round(fix.acc*10)/10:null,spd:fix?.spd,hdg:heading,tlat:tp?.lat,tlon:tp?.lon,d:det?Math.round(det.depth*10)/10:null,h:det?Math.round(det.hard*10)/10:null,f:fnum,seg:ses.seg};
+  const prev=ses.rows[ses.rows.length-1];ses.rows.push(row);dirty=true;
+  if(F()&&G.grid&&okPair(prev,row)){stampSeg(prev,row);drawCov()}
+  $('hDep').querySelector('b').textContent=det?fmt(det.depth,1):'–';
+  // auto mark
+  if(det){depthHist.push({t:now,d:det.depth});while(depthHist.length&&now-depthHist[0].t>20000)depthHist.shift();
+    if(cfg.autoMark&&now-lastAutoMark>15000){
+      const base=median(depthHist.filter(x=>now-x.t>6000).map(x=>x.d)),cur=median(depthHist.filter(x=>now-x.t<=1600).map(x=>x.d));
+      if(isFinite(base)&&isFinite(cur)&&depthHist.filter(x=>now-x.t>6000).length>=8&&base-cur>=cfg.autoThr){lastAutoMark=now;addMark('auto',cur)}}}
+  if(now%5000<500)updateCovStats();
+  updateRecStats();
+  if(dirty&&ses.rows.length%20===0)saveSession();
+}
+function updateRecStats(){const ms=recAccum+(recording?Date.now()-recStart:0),s=Math.floor(ms/1000);
+  $('sDur').textContent=Math.floor(s/60)+':'+String(s%60).padStart(2,'0');$('sFrames').textContent=ses.frames;$('sMarks').textContent=ses.marks.length;
+  $('dRows').textContent=ses.rows.length;$('dFrames').textContent=ses.frames;$('dSize').textContent=ses.bytes>1e6?fmt(ses.bytes/1e6,0)+' MB':Math.round(ses.bytes/1e3)+' kB'}
+
+/* guidance + coverage stats */
+function updateCovStats(){
+  if(!F()||!G.grid){$('hCov').querySelector('b').textContent='–';return}
+  $('hCov').querySelector('b').textContent=Math.floor(G.count/(G.N*G.N)*100)+' %';
+  if(!recording||!fix)return;
+  const tp=transducerPos(),p=toLocal(tp.lat,tp.lon),vs=laneVs(),S=F().size;
+  let best=-1,bd=1e9;vs.forEach((v,k)=>{if(laneFrac(v)<.9){const dd=Math.abs(v-p.v);if(dd<bd){bd=dd;best=k}}});
+  if(nextLane!==best){if(laneLines[nextLane])laneLines[nextLane].setStyle({color:'#e8f4f2',weight:1,opacity:.35});if(laneLines[best])laneLines[best].setStyle({color:'#ff6a3d',weight:4,opacity:.95});nextLane=best}
+  const gb=$('gtxt').querySelector('b'),gs=$('gtxt').querySelector('span');
+  if(best<0){gb.textContent='Feld fertig';gs.textContent='Alle Bahnen abgefahren';$('gpath').setAttribute('transform','');return}
+  const lv=vs[best],off=lv-p.v,h=F().rot*D2R;
+  // vector from boat to lane point (nearest point on lane, clamped to field)
+  const tu=Math.max(-S/2,Math.min(S/2,p.u));const target=fromLocal(lv,tu);
+  const br=bearing({lat:tp.lat,lon:tp.lon},{lat:target[0],lon:target[1]}),dm=dist({lat:tp.lat,lon:tp.lon},{lat:target[0],lon:target[1]});
+  let rel=heading==null?br:(br-heading+540)%360-180;
+  if(dm<2&&Math.abs(p.u)<=S/2){ // on lane: point along lane
+    const endU=p.u>=0?S/2:-S/2;const along=heading==null?0:(((F().rot+(p.u>=0?0:180))-heading+540)%360-180);
+    rel=along;gb.textContent='Bahn '+(best+1)+' · auf Kurs';gs.textContent='noch '+Math.round(Math.abs(endU-p.u))+' m bis zum Ende · '+Math.round(laneFrac(lv)*100)+' % fertig';
+  }else{
+    const side=heading==null?'':(rel>0?' rechts':' links');
+    gb.textContent='Bahn '+(best+1)+' · '+Math.round(dm)+' m'+side;gs.textContent=Math.round(laneFrac(lv)*100)+' % fertig · '+vs.filter(v=>laneFrac(v)>=.9).length+' von '+vs.length+' Bahnen';
+  }
+  $('gpath').setAttribute('transform',`rotate(${Math.round(rel)} 20 20)`);
+}
+
+/* ---------- Marks ---------- */
+let markGroup=L.layerGroup().addTo(map);
+function markIcon(m){return L.divIcon({className:'',iconSize:[26,26],iconAnchor:[13,13],html:`<div class="mk ${m.type==='auto'?'auto':''}">${m.n}</div>`})}
+function drawMark(m){L.marker([m.lat,m.lon],{icon:markIcon(m)}).bindPopup(()=>{const el=document.createElement('div');
+  el.innerHTML='<b></b><div></div><div class="coord"></div>';el.children[0].textContent='Baja '+m.n+(m.type==='auto'?' (automatisch)':'');
+  el.children[1].textContent=m.d!=null?'Tiefe ca. '+fmt(m.d,1)+' m':'Tiefe unbekannt';el.children[2].textContent=m.lat.toFixed(6)+', '+m.lon.toFixed(6);return el}).addTo(markGroup)}
+function addMark(type,d){
+  const tp=transducerPos();if(!tp)return showBanner('Kein GPS, Marke nicht gesetzt.',3000);
+  const depth=d!=null?d:(depthHist.length?depthHist[depthHist.length-1].d:null);
+  const m={n:ses.marks.length+1,t:Date.now(),lat:tp.lat,lon:tp.lon,d:depth,type,f:ses.frames};
+  ses.marks.push(m);drawMark(m);dirty=true;saveSession();beep();
+  const fl=$('flash');fl.textContent=type==='auto'?'Baja erkannt!':'Markiert ('+m.n+')';fl.hidden=false;setTimeout(()=>fl.hidden=true,1600);
+  if(navigator.vibrate)navigator.vibrate([80,60,80]);updateRecStats();
+}
+$('bMark').onclick=()=>{if(!audioCtx){try{audioCtx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}addMark('manuell',null)};
+
+/* ---------- Settings inputs ---------- */
+$('iAuto').checked=cfg.autoMark;$('iAuto').onchange=()=>{cfg.autoMark=$('iAuto').checked;saveCfg()};
+$('iAutoThr').value=cfg.autoThr;$('vAutoThr').textContent=fmt(cfg.autoThr,cfg.autoThr%1?1:0)+' m';
+$('iAutoThr').oninput=()=>{cfg.autoThr=+$('iAutoThr').value;$('vAutoThr').textContent=fmt(cfg.autoThr,cfg.autoThr%1?1:0)+' m';saveCfg()};
+$('iOff').value=cfg.off;$('iOff').onchange=()=>{cfg.off=Math.max(0,+$('iOff').value||0);saveCfg()};
+$('iSwath').value=cfg.swath;$('iSwath').onchange=()=>{cfg.swath=Math.max(1,+$('iSwath').value||5);saveCfg();rebuildCoverage()};
+$('iEvery').value=String(cfg.every);$('iEvery').onchange=()=>{cfg.every=+$('iEvery').value;saveCfg()};
+$('iBeep').value=cfg.beep?'1':'0';$('iBeep').onchange=()=>{cfg.beep=$('iBeep').value==='1';saveCfg()};
+
+/* ---------- Tabs ---------- */
+let tab='feld';
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  document.querySelectorAll('.panel').forEach(p=>p.hidden=p.id!=='p-'+tab);setTimeout(()=>map.invalidateSize(),50);if(tab==='daten')updateRecStats()});
+
+/* ---------- Banner ---------- */
+let bannerT=null;function showBanner(t,ms){const b=$('banner');b.textContent=t;b.hidden=false;clearTimeout(bannerT);if(ms)bannerT=setTimeout(()=>b.hidden=true,ms)}
+$('banner').onclick=()=>$('banner').hidden=true;
+
+/* ---------- Export ---------- */
+const iso=t=>new Date(t).toISOString();
+function trackCsv(){const h='zeit_utc;t_ms;lat;lon;gps_genauigkeit_m;fahrt_kn;kurs_grad;geber_lat;geber_lon;tiefe_bild_m;haerte_prozent;bild;fahrt_nr\n';
+  return h+ses.rows.map(r=>[iso(r.t),r.t,r.lat?.toFixed(7)??'',r.lon?.toFixed(7)??'',r.acc??'',r.spd!=null&&isFinite(r.spd)?(r.spd*1.9438).toFixed(2):'',r.hdg!=null?Math.round(r.hdg):'',r.tlat?.toFixed(7)??'',r.tlon?.toFixed(7)??'',r.d??'',r.h??'',r.f?'bilder/'+pad(r.f)+'.jpg':'',r.seg].join(';')).join('\n')}
+function marksCsv(){return 'nr;art;zeit_utc;lat;lon;tiefe_m;letztes_bild\n'+ses.marks.map(m=>[m.n,m.type,iso(m.t),m.lat.toFixed(7),m.lon.toFixed(7),m.d!=null?m.d.toFixed(1):'',m.f?'bilder/'+pad(m.f)+'.jpg':''].join(';')).join('\n')}
+function gpx(){return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Bajas-Scanner" xmlns="http://www.topografix.com/GPX/1/1">\n'+ses.marks.map(m=>`<wpt lat="${m.lat.toFixed(7)}" lon="${m.lon.toFixed(7)}"><time>${iso(m.t)}</time><name>BAJA ${pad(m.n,2)}</name><desc>${m.d!=null?'Tiefe ca. '+m.d.toFixed(1)+' m, ':''}${m.type}</desc><sym>Fishing Area</sym></wpt>`).join('\n')+'\n</gpx>\n'}
+function meta(){const d=cropDims();return JSON.stringify({app:'Bajas-Scanner',version:VERSION,exportiert:iso(Date.now()),sitzung:ses.id,feld:cfg.field,
+  kalibrierung:{sonar_rechteck_normiert:cfg.cal.rect,tiefe_unten_m:cfg.cal.range,oben_ignoriert_prozent:cfg.cal.skip,empfindlichkeit:cfg.cal.thr,bild_px:d?{w:d.w,h:d.h}:null,video_px:{w:video.videoWidth,h:video.videoHeight}},
+  geber_hinter_handy_m:cfg.off,echolot_breite_m:cfg.swath,foto_intervall_s:cfg.every,messpunkte:ses.rows.length,bilder:ses.frames,marken:ses.marks.length,
+  hinweis:'tiefe_bild_m ist eine Live-Schätzung aus der rechten Spalte des Sonarbilds. Die Bilder sind der Ausschnitt des Sonarbereichs; die rechte Kante ist der jüngste Moment zum Zeitstempel in track.csv.',geraet:navigator.userAgent},null,2)}
+function stamp8(){const d=new Date();return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'_'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')}
+async function deliver(blob,name){
+  const file=new File([blob],name,{type:blob.type||'application/octet-stream'});
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],title:name});$('expMsg').textContent='Fertig: '+name;return}}catch(e){if(e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},60000);
+  $('expMsg').textContent='Gespeichert: '+name+'. Schick die Datei Claude in den Chat.';
+}
+async function exportZip(withImages){
+  if(!ses.rows.length)return showBanner('Noch keine Daten aufgenommen.',3000);
+  if(recording)stopRec();
+  const z=new JSZip();z.file('session.json',meta());z.file('track.csv',trackCsv());z.file('marken.csv',marksCsv());z.file('marken.gpx',gpx());
+  const pr=$('prog'),bar=pr.firstElementChild;pr.hidden=false;bar.style.width='0';
+  if(withImages){for(let n=1;n<=ses.frames;n++){const b=await DB.get('frames',n).catch(()=>null);if(b)z.file('bilder/'+pad(n)+'.jpg',b,{binary:true});if(n%50===0){bar.style.width=(n/ses.frames*50)+'%';$('expMsg').textContent='Bilder einpacken: '+n+' von '+ses.frames}}}
+  const blob=await z.generateAsync({type:'blob',compression:'STORE',streamFiles:true},m=>{bar.style.width=(withImages?50+m.percent/2:m.percent)+'%'});
+  pr.hidden=true;await deliver(blob,'bajas_'+stamp8()+(withImages?'':'_track')+'.zip');
+}
+$('bZip').onclick=()=>exportZip(true).catch(e=>showBanner('Export fehlgeschlagen: '+e.message));
+$('bZipLite').onclick=()=>exportZip(false).catch(e=>showBanner('Export fehlgeschlagen: '+e.message));
+$('bGpx').onclick=()=>{if(!ses.marks.length)return showBanner('Noch keine Marken gesetzt.',3000);deliver(new Blob([gpx()],{type:'application/gpx+xml'}),'bajas_marken_'+stamp8()+'.gpx')};
+let clearArm=0;
+$('bClear').onclick=async()=>{
+  if(Date.now()-clearArm>4000){clearArm=Date.now();$('bClear').textContent='Wirklich löschen? Nochmal tippen';setTimeout(()=>{$('bClear').textContent='Aufnahme löschen und neu anfangen'},4000);return}
+  if(recording)stopRec();await DB.clear('frames').catch(()=>{});ses={id:Date.now(),rows:[],marks:[],frames:0,seg:0,bytes:0};recAccum=0;savingFrames=true;
+  await saveSession();markGroup.clearLayers();rebuildCoverage();updateRecStats();$('bClear').textContent='Aufnahme löschen und neu anfangen';showBanner('Gelöscht. Bereit für eine neue Aufnahme.',3000)};
+
+/* ---------- Lifecycle ---------- */
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){if(dirty)saveSession();if(recording)showBanner('Achtung: Die App war im Hintergrund. In der Zeit wurde nichts aufgenommen. Bildschirm nicht sperren.')}
+  else{if(recording)requestWake();if(wantCam&&!(stream&&stream.active))startCam()}
+});
+window.addEventListener('pagehide',()=>{if(dirty)saveSession()});
+
+(async()=>{
+  try{await DB.open();const s=await DB.get('kv','session');if(s&&s.rows){ses=Object.assign({bytes:0,seg:0},s)}}catch(e){showBanner('Speicher nicht verfügbar ('+e.message+'). Im privaten Modus geht das nicht.')}
+  syncFieldInputs();drawField();rebuildCoverage();fieldStats();ses.marks.forEach(drawMark);updateRecStats();camUi();
+  if(F()&&!fix)fitField();
+  startGps();
+})();
+})();
+</script>
+</body>
+</html>
