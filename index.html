@@ -242,10 +242,11 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
   </div>
   <div id="cctl">
     <div class="row"><button class="btn pri" id="bAuto">Automatisch finden</button></div>
-    <label class="f">Tiefe am unteren Rand der Skala (m)<input type="number" id="iRange" min="2" max="1500" step="1" value="60" inputmode="numeric"></label>
+    <label class="f">Tiefe am unteren Rand der Skala (m), wird automatisch gelesen<input type="number" id="iRange" min="2" max="1500" step="0.1" value="60" inputmode="numeric"></label>
+    <label class="check"><input type="checkbox" id="iAutoRange" checked> Skala während der Fahrt automatisch nachführen (liest die Tiefenanzeige)</label>
     <label class="f"><span class="lt">Empfindlichkeit <b id="vThr">60</b></span><input type="range" id="iThr" min="15" max="200" step="1" value="60"></label>
     <label class="f"><span class="lt">Oben ignorieren (Oberflächenrauschen) <b id="vSkip">6 %</b></span><input type="range" id="iSkip" min="0" max="30" step="1" value="6"></label>
-    <p class="note" style="color:#cfe">Wichtig: Danach darf sich das Handy nicht mehr bewegen. Wenn doch, Rechteck neu ziehen. Den Tiefenwert unten muss dein Plotter fest eingestellt haben, nicht auf Automatisch.</p>
+    <p class="note" style="color:#cfe">Wichtig: Danach darf sich das Handy nicht mehr bewegen. Wenn doch, nochmal „Automatisch finden“ drücken.</p>
     <div class="row"><button class="btn pri" id="bCalibDone">Fertig</button></div>
   </div>
 </div>
@@ -255,14 +256,14 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
 <script>
 (()=>{
 'use strict';
-const VERSION='1.4';
+const VERSION='1.6';
 const $=id=>document.getElementById(id);
 const D2R=Math.PI/180, KLAT=110540;
 const pad=(n,l=6)=>String(n).padStart(l,'0');
 const fmt=(x,d=1)=>x==null||!isFinite(x)?'–':x.toFixed(d).replace('.',',');
 
 /* ---------- Settings ---------- */
-const DEF={field:null,cal:{rect:null,range:60,skip:6,thr:60},off:2.5,every:2,swath:5,autoMark:true,autoThr:2,beep:true,follow:true,layer:0};
+const DEF={field:null,autoRange:true,cal:{rect:null,range:60,skip:6,thr:60},off:2.5,every:2,swath:5,autoMark:true,autoThr:2,beep:true,follow:true,layer:0};
 let cfg;
 try{cfg=Object.assign({},DEF,JSON.parse(localStorage.getItem('bajas.cfg')||'{}'));cfg.cal=Object.assign({},DEF.cal,cfg.cal||{})}catch(e){cfg=structuredClone(DEF)}
 const saveCfg=()=>{try{localStorage.setItem('bajas.cfg',JSON.stringify(cfg))}catch(e){}};
@@ -543,7 +544,73 @@ function autoRect(){
   if(right-x0<W*.06)return false;
   cfg.cal.rect={x0:x0/W,y0:y0/H,x1:right/W,y1:(y1+1)/H};saveCfg();return true;
 }
-$('bAuto').onclick=()=>{if(!autoRect())showBanner('Kein Sonarbild gefunden. Halt die Kamera gerade aufs Display und probier es nochmal, oder zieh das Rechteck selbst.',5000)};
+/* Unterste Zahl der Tiefenskala per Texterkennung lesen (rechts neben dem Rechteck, ganz unten) */
+let ocrWorker=null,ocrBusy=false;
+function loadOcr(){return new Promise((res,rej)=>{if(window.Tesseract)return res();const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';sc.onload=res;sc.onerror=()=>rej(new Error('Texterkennung konnte nicht geladen werden'));document.head.appendChild(sc)})}
+async function ocrInit(){await loadOcr();if(!ocrWorker)ocrWorker=await Tesseract.createWorker('eng')}
+function bwCanvas(src,sx,sy,sw,sh){
+  const k=Math.max(1,Math.min(4,120/sh)),w=Math.round(sw*k),h=Math.round(sh*k);
+  const t=document.createElement('canvas');t.width=w;t.height=h;const tx=t.getContext('2d',{willReadFrequently:true});tx.drawImage(src,sx,sy,sw,sh,0,0,w,h);
+  const im=tx.getImageData(0,0,w,h),d=im.data;for(let i=0;i<d.length;i+=4){const v=Math.min(d[i],d[i+1],d[i+2])>150?0:255;d[i]=d[i+1]=d[i+2]=v}
+  tx.putImageData(im,0,0);
+  const c=document.createElement('canvas');c.width=w+40;c.height=h+40;const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(t,20,20);return c;
+}
+/* nur die große Textzeile behalten (angeschnittene Zeilen darunter stören die Erkennung) */
+function firstLine(c){
+  const x=c.getContext('2d',{willReadFrequently:true}),d=x.getImageData(0,0,c.width,c.height).data,ink=[];
+  for(let y=0;y<c.height;y++){let n=0;for(let i=0;i<c.width;i++)if(d[(y*c.width+i)*4]<128)n++;ink.push(n)}
+  // höchsten Textblock nehmen (die große Tiefenzahl), Blöcke durch leere Zeilen getrennt
+  let best=null,st=-1;for(let y=0;y<=c.height;y++){const on=y<c.height&&ink[y]>1;if(on&&st<0)st=y;if(!on&&st>=0){if(!best||y-st>best[1]-best[0])best=[st,y];st=-1}}
+  if(!best||best[1]-best[0]<8)return c;const[y0,y1]=best;const o=document.createElement('canvas');o.width=c.width;o.height=y1-y0+40;const ox=o.getContext('2d');
+  ox.fillStyle='#fff';ox.fillRect(0,0,o.width,o.height);ox.drawImage(c,0,y0,c.width,y1-y0,0,20,c.width,y1-y0);return o;
+}
+/* Ein Kamerabild: große Tiefenanzeige oben links lesen + Grund in der rechten Spalte finden -> Skala = Tiefe / Anteil */
+async function rangeSample(){
+  const r=cfg.cal.rect,vw=video.videoWidth,vh=video.videoHeight;if(!r||!vw||video.readyState<2)return null;
+  const snap=document.createElement('canvas');snap.width=vw;snap.height=vh;snap.getContext('2d').drawImage(video,0,0);
+  const sx=r.x0*vw,sy=r.y0*vh,sw=(r.x1-r.x0)*vw,sh=(r.y1-r.y0)*vh;
+  const strip=document.createElement('canvas');strip.width=3;strip.height=Math.round(Math.min(sh,1000));
+  strip.getContext('2d').drawImage(snap,sx+sw*.985-1,sy,3,sh,0,0,3,strip.height);
+  const det=detectCol(strip.getContext('2d').getImageData(0,0,3,strip.height),1);if(!det||det.frac<.15)return null;
+  await ocrInit();const img=firstLine(bwCanvas(snap,sx,sy,sw*.6,sh*.13));let m=null;
+  for(const psm of ['7','6','11']){await ocrWorker.setParameters({tessedit_char_whitelist:'0123456789.,m',tessedit_pageseg_mode:psm});
+    const {data}=await ocrWorker.recognize(img);m=data.text.match(/(\d{1,3})[.,](\d)/);
+    if(!m){const q=data.text.match(/(\d{2})(\d)\s*m/);if(q)m=[q[0],q[1],q[2]]}   // Komma nicht erkannt: "190m" = 19,0 m
+    if(m)break}
+  if(!m)return null;
+  const depth=+(m[1]+'.'+m[2]);if(depth<=0)return null;
+  return{depth,range:depth/det.frac};
+}
+async function readScale(){
+  const r=cfg.cal.rect,vw=video.videoWidth,vh=video.videoHeight;if(!r||!vw)return null;
+  await ocrInit();await ocrWorker.setParameters({tessedit_char_whitelist:'0123456789',tessedit_pageseg_mode:'11'});
+  const rw=(r.x1-r.x0)*vw,rh=(r.y1-r.y0)*vh,sx=r.x1*vw,sw=Math.min(vw-sx,rw*.26),sy=r.y1*vh-rh*.11,sh=Math.min(vh-sy,rh*.13);if(sw<4||sh<4)return null;
+  const {data}=await ocrWorker.recognize(bwCanvas(video,sx,sy,sw,sh));
+  const nums=(data.text.match(/\d{1,4}/g)||[]).map(Number).filter(n=>n>=2&&n<=1500);return nums.length?Math.max(...nums):null;
+}
+const medianOf=a=>{const q=[...a].sort((x,y)=>x-y);return q[q.length>>1]};
+async function estimateRange(n){const out=[];for(let i=0;i<n;i++){const s=await rangeSample().catch(()=>null);if(s)out.push(s.range);if(i<n-1)await new Promise(r=>setTimeout(r,600))}return out.length?medianOf(out):null}
+async function autoAll(){
+  if(!autoRect()){showBanner('Kein Sonarbild gefunden. Halt die Kamera gerade aufs Display und probier es nochmal, oder zieh das Rechteck selbst.',5000);return}
+  if(ocrBusy)return;ocrBusy=true;$('bAuto').textContent='Skala wird gelesen …';
+  try{
+    const est=await estimateRange(4),sc=await readScale().catch(()=>null);
+    let n=null;if(sc&&est&&Math.abs(sc-est)/est<.12)n=sc;else if(est)n=Math.round(est);else if(sc)n=sc;
+    if(n){cfg.cal.range=n;$('iRange').value=n;saveCfg();showBanner('Skala erkannt: unten '+n+' m.',4000)}
+    else showBanner('Die Skala konnte ich nicht lesen. Trag die unterste Zahl bitte unten selbst ein.',5000)}
+  catch(e){showBanner(e.message+'. Trag die unterste Zahl der Skala bitte selbst ein.',5000)}
+  finally{ocrBusy=false;$('bAuto').textContent='Automatisch finden'}
+}
+/* Während der Aufnahme: alle 6 s prüfen, ob der Plotter die Skala gewechselt hat (Automatik-Bereich) */
+let rangeHist=[];
+setInterval(async()=>{
+  if(!recording||!cfg.autoRange||ocrBusy||!stream||!cfg.cal.rect)return;ocrBusy=true;
+  try{const s=await rangeSample();if(s){rangeHist.push(s.range);if(rangeHist.length>3)rangeHist.shift();
+    if(rangeHist.length===3){const m=medianOf(rangeHist),spread=(Math.max(...rangeHist)-Math.min(...rangeHist))/m;
+      if(spread<.06&&Math.abs(m-cfg.cal.range)/cfg.cal.range>.08){cfg.cal.range=Math.round(m);$('iRange').value=cfg.cal.range;saveCfg();camUi();rangeHist=[];showBanner('Der Plotter hat die Skala gewechselt. Neu: unten '+cfg.cal.range+' m.',4000)}}}}
+  catch(e){}finally{ocrBusy=false}
+},6000);
+$('bAuto').onclick=autoAll;
 const small=document.createElement('canvas'),sctx=small.getContext('2d',{willReadFrequently:true});
 function drawCalib(){
   const dpr=window.devicePixelRatio||1,cw=ccan.clientWidth,ch=ccan.clientHeight;
@@ -567,11 +634,12 @@ function openCalib(){
   $('calib').hidden=false;$('cview').prepend(video);video.play().catch(()=>{});
   $('iRange').value=cfg.cal.range;$('iThr').value=cfg.cal.thr;$('vThr').textContent=cfg.cal.thr;$('iSkip').value=cfg.cal.skip;$('vSkip').textContent=cfg.cal.skip+' %';
   calTimer=setInterval(drawCalib,250);
-  if(!cfg.cal.rect){const tryAuto=n=>{if(video.videoWidth&&autoRect())return;if(n>0)setTimeout(()=>tryAuto(n-1),400)};tryAuto(8)}
+  if(!cfg.cal.rect){const tryAuto=n=>{if(video.videoWidth&&autoRect()){autoAll();return}if(n>0)setTimeout(()=>tryAuto(n-1),400)};tryAuto(8)}
 }
 function closeCalib(){clearInterval(calTimer);$('calib').hidden=true;$('pip').prepend(video);video.play().catch(()=>{});saveCfg();camUi()}
 $('bCalib').onclick=openCalib;$('bCalibDone').onclick=closeCalib;
 $('iRange').oninput=()=>{const v=+$('iRange').value;if(v>0){cfg.cal.range=v;saveCfg()}};
+$('iAutoRange').checked=cfg.autoRange!==false;$('iAutoRange').onchange=()=>{cfg.autoRange=$('iAutoRange').checked;saveCfg()};
 $('iThr').oninput=()=>{cfg.cal.thr=+$('iThr').value;$('vThr').textContent=cfg.cal.thr;saveCfg()};
 $('iSkip').oninput=()=>{cfg.cal.skip=+$('iSkip').value;$('vSkip').textContent=cfg.cal.skip+' %';saveCfg()};
 
@@ -605,7 +673,7 @@ function tick(){
       crop.toBlob(b=>{if(!b)return;ses.bytes+=b.size;DB.put('frames',n,b).catch(e=>{savingFrames=false;showBanner('Speicher voll, es werden keine Bilder mehr gespeichert. Exportier die Daten.')})},'image/jpeg',.72);
     }
   }
-  const row={t:now,lat:fix?.lat,lon:fix?.lon,acc:fix?Math.round(fix.acc*10)/10:null,spd:fix?.spd,hdg:heading,tlat:tp?.lat,tlon:tp?.lon,d:det?Math.round(det.depth*10)/10:null,h:det?Math.round(det.hard*10)/10:null,f:fnum,seg:ses.seg};
+  const row={t:now,lat:fix?.lat,lon:fix?.lon,acc:fix?Math.round(fix.acc*10)/10:null,spd:fix?.spd,hdg:heading,tlat:tp?.lat,tlon:tp?.lon,d:det?Math.round(det.depth*10)/10:null,h:det?Math.round(det.hard*10)/10:null,f:fnum,seg:ses.seg,r:cfg.cal.range};
   const prev=ses.rows[ses.rows.length-1];ses.rows.push(row);dirty=true;
   if(F()&&G.grid&&okPair(prev,row)){stampSeg(prev,row);drawCov()}
   $('hDep').querySelector('b').textContent=det?fmt(det.depth,1):'–';
@@ -707,8 +775,8 @@ $('banner').onclick=()=>$('banner').hidden=true;
 
 /* ---------- Export ---------- */
 const iso=t=>new Date(t).toISOString();
-function trackCsv(){const h='zeit_utc;t_ms;lat;lon;gps_genauigkeit_m;fahrt_kn;kurs_grad;geber_lat;geber_lon;tiefe_bild_m;haerte_prozent;bild;fahrt_nr\n';
-  return h+ses.rows.map(r=>[iso(r.t),r.t,r.lat?.toFixed(7)??'',r.lon?.toFixed(7)??'',r.acc??'',r.spd!=null&&isFinite(r.spd)?(r.spd*1.9438).toFixed(2):'',r.hdg!=null?Math.round(r.hdg):'',r.tlat?.toFixed(7)??'',r.tlon?.toFixed(7)??'',r.d??'',r.h??'',r.f?'bilder/'+pad(r.f)+'.jpg':'',r.seg].join(';')).join('\n')}
+function trackCsv(){const h='zeit_utc;t_ms;lat;lon;gps_genauigkeit_m;fahrt_kn;kurs_grad;geber_lat;geber_lon;tiefe_bild_m;haerte_prozent;bild;fahrt_nr;skala_m\n';
+  return h+ses.rows.map(r=>[iso(r.t),r.t,r.lat?.toFixed(7)??'',r.lon?.toFixed(7)??'',r.acc??'',r.spd!=null&&isFinite(r.spd)?(r.spd*1.9438).toFixed(2):'',r.hdg!=null?Math.round(r.hdg):'',r.tlat?.toFixed(7)??'',r.tlon?.toFixed(7)??'',r.d??'',r.h??'',r.f?'bilder/'+pad(r.f)+'.jpg':'',r.seg,r.r??cfg.cal.range].join(';')).join('\n')}
 function marksCsv(){return 'nr;art;zeit_utc;lat;lon;tiefe_m;letztes_bild\n'+ses.marks.map(m=>[m.n,m.type,iso(m.t),m.lat.toFixed(7),m.lon.toFixed(7),m.d!=null?m.d.toFixed(1):'',m.f?'bilder/'+pad(m.f)+'.jpg':''].join(';')).join('\n')}
 function gpx(){return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Bajas-Scanner" xmlns="http://www.topografix.com/GPX/1/1">\n'+ses.marks.map(m=>`<wpt lat="${m.lat.toFixed(7)}" lon="${m.lon.toFixed(7)}"><time>${iso(m.t)}</time><name>BAJA ${pad(m.n,2)}</name><desc>${m.d!=null?'Tiefe ca. '+m.d.toFixed(1)+' m, ':''}${m.type}</desc><sym>Fishing Area</sym></wpt>`).join('\n')+'\n</gpx>\n'}
 function meta(){const d=cropDims();return JSON.stringify({app:'Bajas-Scanner',version:VERSION,exportiert:iso(Date.now()),sitzung:ses.id,feld:cfg.field,
