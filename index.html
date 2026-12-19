@@ -196,6 +196,9 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
         </div>
         <label class="check"><input type="checkbox" id="iAuto" checked> Automatisch markieren, wenn der Grund plötzlich steigt</label>
         <label class="f"><span class="lt">Ab wie viel Meter Anstieg <b id="vAutoThr">2 m</b></span><input type="range" id="iAutoThr" min="1" max="10" step="0.5" value="2"></label>
+        <h3>Test am Schreibtisch</h3>
+        <label class="check"><input type="checkbox" id="iSim"> GPS simulieren: das Boot fährt die Bahnen vom Feld ab</label>
+        <label class="f">Simulierte Fahrt<select id="iSimSpd"><option value="3" selected>3 Knoten (wie echt)</option><option value="10">10 Knoten (Zeitraffer)</option></select></label>
         <h3>Einstellungen</h3>
         <div class="grid2">
           <label class="f">Geber hinter dem Handy (m)<input type="number" id="iOff" min="0" max="10" step="0.1" value="2.5" inputmode="decimal"></label>
@@ -231,7 +234,7 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
 <div id="calib" hidden>
   <div id="cview">
     <canvas id="ccan"></canvas>
-    <div id="chelp">Zieh mit dem Finger ein Rechteck über das Sonarbild. Oben genau an der Wasseroberfläche, unten am unteren Bildrand, rechts direkt links neben der Tiefenskala. Die gelben Punkte zeigen, wo die App den Grund erkennt.</div>
+    <div id="chelp">Handy gerade vor das Display halten, nicht schräg. Zieh mit dem Finger ein Rechteck über das Sonarbild: oben genau bei der 0 der Skala, unten bei der untersten Zahl, rechts direkt links neben den Skalenzahlen. Die gelben Punkte zeigen, wo die App den Grund erkennt.</div>
   </div>
   <div id="cctl">
     <label class="f">Tiefe am unteren Rand der Skala (m)<input type="number" id="iRange" min="2" max="1500" step="1" value="60" inputmode="numeric"></label>
@@ -246,7 +249,7 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
 <script>
 (()=>{
 'use strict';
-const VERSION='1.0';
+const VERSION='1.2';
 const $=id=>document.getElementById(id);
 const D2R=Math.PI/180, KLAT=110540;
 const pad=(n,l=6)=>String(n).padStart(l,'0');
@@ -374,6 +377,7 @@ function syncFieldInputs(){
 function setField(patch){
   const base=F()||{lat:map.getCenter().lat,lon:map.getCenter().lng,size:+$('iSize').value,spacing:+$('iSpacing').value,rot:+$('iRot').value};
   cfg.field=Object.assign({},base,patch);saveCfg();syncFieldInputs();drawField();rebuildCoverage();fieldStats();
+  if(typeof simOn!=='undefined'&&simOn){buildSimPath();simS=Math.min(simS,simPath.cum[simPath.cum.length-1])}
 }
 map.on('click',e=>{if(tab==='feld')setField({lat:e.latlng.lat,lon:e.latlng.lng})});
 $('bHere').onclick=()=>{if(!fix)return showBanner('Noch kein GPS. Kurz warten, unter freiem Himmel geht es schneller.',4000);setField({lat:fix.lat,lon:fix.lon});map.setView([fix.lat,fix.lon],Math.max(map.getZoom(),17))};
@@ -392,6 +396,7 @@ const accCircle=L.circle([0,0],{radius:5,color:'#39d5c4',weight:1,fillOpacity:.0
 function bearing(a,b){const y=Math.sin((b.lon-a.lon)*D2R)*Math.cos(b.lat*D2R),x=Math.cos(a.lat*D2R)*Math.sin(b.lat*D2R)-Math.sin(a.lat*D2R)*Math.cos(b.lat*D2R)*Math.cos((b.lon-a.lon)*D2R);return(Math.atan2(y,x)/D2R+360)%360}
 function dist(a,b){return Math.hypot((b.lon-a.lon)*111320*Math.cos(a.lat*D2R),(b.lat-a.lat)*KLAT)}
 function onPos(p){
+  if(simOn&&!p._sim)return;
   const c=p.coords;fix={lat:c.latitude,lon:c.longitude,acc:c.accuracy,spd:c.speed,hdg:c.heading,t:p.timestamp||Date.now()};
   if(c.heading!=null&&isFinite(c.heading)&&(c.speed||0)>0.4)heading=c.heading;
   else if(lastPos&&dist(lastPos,fix)>3){heading=bearing(lastPos,fix)}
@@ -435,7 +440,9 @@ function cropDims(){const r=cfg.cal.rect,vw=video.videoWidth,vh=video.videoHeigh
 function grabCrop(){const d=cropDims();if(!d||video.readyState<2)return null;
   if(crop.width!==d.w||crop.height!==d.h){crop.width=d.w;crop.height=d.h}
   cctx.drawImage(video,d.sx,d.sy,d.sw,d.sh,0,0,d.w,d.h);return d}
-/* returns {frac,hard} for column x of ImageData, or null */
+/* returns {frac,hard} for column x of ImageData, or null.
+   Grund = erste Stelle, ab der fast alles darunter (8 % der Bildhöhe) nicht mehr Wasserfarbe ist.
+   Dünne Störstreifen, Fische und Sprungschichten haben darunter wieder Wasser und zählen nicht. */
 function detectCol(img,x){
   const W=img.width,H=img.height,d=img.data,y0=Math.floor(H*cfg.cal.skip/100);
   const R=new Float32Array(H),Gc=new Float32Array(H),B=new Float32Array(H);
@@ -445,13 +452,13 @@ function detectCol(img,x){
   const med=a=>{const s=Array.from(a.slice(y0,ye)).sort((p,q)=>p-q);return s[s.length>>1]||0};
   const br=med(R),bg=med(Gc),bb=med(B),thr=cfg.cal.thr;
   const dd=y=>Math.abs(R[y]-br)+Math.abs(Gc[y]-bg)+Math.abs(B[y]-bb);
-  const minRun=Math.max(3,Math.round(H*.02));let run=0,start=-1;
-  for(let y=ye;y<H;y++){if(dd(y)>thr){if(!run)start=y;if(++run>=minRun)break}else run=0}
-  if(run<minRun){ // also search upper band (shallow)
-    run=0;for(let y=y0;y<ye;y++){if(dd(y)>thr*1.5){if(!run)start=y;if(++run>=minRun)break}else run=0}
-    if(run<minRun)return null}
+  const cs=new Int32Array(H+1);for(let y=0;y<H;y++)cs[y+1]=cs[y]+(dd(y)>thr?1:0);
+  const w=Math.max(6,Math.round(H*.08));let start=-1;
+  for(let y=y0;y<H-3;y++){if(dd(y)<=thr)continue;const e=Math.min(H,y+w);if((cs[e]-cs[y])/(e-y)>=.8){start=y;break}}
+  if(start<0)return null;
+  let white=0;for(let y=start;y<Math.min(H,start+w*2);y++){if(Math.min(R[y],Gc[y],B[y])>160)white++;else if(white)break}
   let len=0;for(let y=start;y<H&&dd(y)>thr*.6;y++)len++;
-  return{frac:start/H,hard:len/H*100};
+  return{frac:start/H,hard:(white||len)/H*100};
 }
 function liveDetect(){const d=grabCrop();if(!d)return null;
   const x=Math.max(1,Math.round(d.w*.985)-1);const img=cctx.getImageData(x-1,0,3,d.h);const r=detectCol(img,1);
@@ -582,6 +589,29 @@ function addMark(type,d){
 }
 $('bMark').onclick=()=>{if(!audioCtx){try{audioCtx=new (window.AudioContext||window.webkitAudioContext)()}catch(e){}}addMark('manuell',null)};
 
+/* ---------- GPS-Simulation (Test am Schreibtisch) ---------- */
+let simOn=false,simTimer=null,simS=0,simPath=null;
+function buildSimPath(){
+  const h=F().size/2,pts=[];laneVs().forEach((v,k)=>{const a=k%2?h:-h;pts.push([v,a],[v,-a])});
+  const cum=[0];for(let i=1;i<pts.length;i++)cum.push(cum[i-1]+Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]));
+  simPath={pts,cum};
+}
+function simTick(){
+  const kn=+$('iSimSpd').value,P=simPath;simS+=kn*0.5144*0.5;if(simS>=P.cum[P.cum.length-1])simS=0;
+  let i=1;while(i<P.cum.length-1&&P.cum[i]<simS)i++;
+  const a=P.pts[i-1],b=P.pts[i],k=(simS-P.cum[i-1])/Math.max(1e-6,P.cum[i]-P.cum[i-1]);
+  const v=a[0]+(b[0]-a[0])*k+Math.sin(simS/40)*1.2,u=a[1]+(b[1]-a[1])*k;
+  const dv=b[0]-a[0],du=b[1]-a[1],h=F().rot*D2R,dx=du*Math.sin(h)+dv*Math.cos(h),dy=du*Math.cos(h)-dv*Math.sin(h);
+  const [lat,lon]=fromLocal(v,u);
+  onPos({_sim:true,timestamp:Date.now(),coords:{latitude:lat,longitude:lon,accuracy:3,speed:kn*0.5144,heading:(Math.atan2(dx,dy)/D2R+360)%360}});
+}
+function setSim(on){
+  simOn=on;clearInterval(simTimer);
+  if(on){if(!F())setField({lat:map.getCenter().lat,lon:map.getCenter().lng});buildSimPath();simS=0;simTick();simTimer=setInterval(simTick,500);fitField();
+    showBanner('Testmodus: Das GPS ist simuliert. Zum echten Fahren wieder ausschalten.',5000)}
+}
+$('iSim').onchange=()=>setSim($('iSim').checked);
+
 /* ---------- Settings inputs ---------- */
 $('iAuto').checked=cfg.autoMark;$('iAuto').onchange=()=>{cfg.autoMark=$('iAuto').checked;saveCfg()};
 $('iAutoThr').value=cfg.autoThr;$('vAutoThr').textContent=fmt(cfg.autoThr,cfg.autoThr%1?1:0)+' m';
@@ -608,7 +638,7 @@ function marksCsv(){return 'nr;art;zeit_utc;lat;lon;tiefe_m;letztes_bild\n'+ses.
 function gpx(){return '<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Bajas-Scanner" xmlns="http://www.topografix.com/GPX/1/1">\n'+ses.marks.map(m=>`<wpt lat="${m.lat.toFixed(7)}" lon="${m.lon.toFixed(7)}"><time>${iso(m.t)}</time><name>BAJA ${pad(m.n,2)}</name><desc>${m.d!=null?'Tiefe ca. '+m.d.toFixed(1)+' m, ':''}${m.type}</desc><sym>Fishing Area</sym></wpt>`).join('\n')+'\n</gpx>\n'}
 function meta(){const d=cropDims();return JSON.stringify({app:'Bajas-Scanner',version:VERSION,exportiert:iso(Date.now()),sitzung:ses.id,feld:cfg.field,
   kalibrierung:{sonar_rechteck_normiert:cfg.cal.rect,tiefe_unten_m:cfg.cal.range,oben_ignoriert_prozent:cfg.cal.skip,empfindlichkeit:cfg.cal.thr,bild_px:d?{w:d.w,h:d.h}:null,video_px:{w:video.videoWidth,h:video.videoHeight}},
-  geber_hinter_handy_m:cfg.off,echolot_breite_m:cfg.swath,foto_intervall_s:cfg.every,messpunkte:ses.rows.length,bilder:ses.frames,marken:ses.marks.length,
+  gps_simuliert:simOn,geber_hinter_handy_m:cfg.off,echolot_breite_m:cfg.swath,foto_intervall_s:cfg.every,messpunkte:ses.rows.length,bilder:ses.frames,marken:ses.marks.length,
   hinweis:'tiefe_bild_m ist eine Live-Schätzung aus der rechten Spalte des Sonarbilds. Die Bilder sind der Ausschnitt des Sonarbereichs; die rechte Kante ist der jüngste Moment zum Zeitstempel in track.csv.',geraet:navigator.userAgent},null,2)}
 function stamp8(){const d=new Date();return d.getFullYear()+String(d.getMonth()+1).padStart(2,'0')+String(d.getDate()).padStart(2,'0')+'_'+String(d.getHours()).padStart(2,'0')+String(d.getMinutes()).padStart(2,'0')}
 async function deliver(blob,name){
