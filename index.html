@@ -105,6 +105,8 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
 #cview video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
 #cview canvas{position:absolute;inset:0;width:100%;height:100%}
 #chelp{position:absolute;left:10px;right:10px;top:calc(var(--safe-t) + 10px);background:rgba(6,26,32,.88);border-radius:10px;padding:8px 12px;font-size:14px;color:var(--ink)}
+#cstat{position:absolute;left:50%;bottom:calc(14px + var(--safe-b));transform:translateX(-50%);background:var(--coral);color:#250b02;border-radius:999px;padding:8px 16px;font:700 20px 'Barlow Condensed',sans-serif;white-space:nowrap}
+#cstat.ok{background:var(--foam);color:#04211d}
 #cctl{background:var(--sea);border-top:1px solid var(--line);padding:12px max(16px,calc(var(--safe-r) + 12px)) calc(var(--safe-b) + 12px) max(16px,calc(var(--safe-l) + 12px));display:grid;gap:10px;max-height:45vh;overflow:auto}
 
 @media (orientation:landscape) and (min-width:700px){
@@ -235,9 +237,11 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
 <div id="calib" hidden>
   <div id="cview">
     <canvas id="ccan"></canvas>
-    <div id="chelp">Handy gerade vor das Display halten, nicht schräg. Zieh mit dem Finger ein Rechteck über das Sonarbild: oben genau bei der 0 der Skala, unten bei der untersten Zahl, rechts direkt links neben den Skalenzahlen. Die gelben Punkte zeigen, wo die App den Grund erkennt.</div>
+    <div id="chelp">Tipp auf „Automatisch finden“. Passt es nicht ganz, zieh an den runden Ecken oder verschieb das ganze Rechteck. Oben gehört es an die 0 der Skala, unten an die unterste Zahl, rechts endet es links neben den Zahlen.</div>
+    <div id="cstat">Kein Rechteck</div>
   </div>
   <div id="cctl">
+    <div class="row"><button class="btn pri" id="bAuto">Automatisch finden</button></div>
     <label class="f">Tiefe am unteren Rand der Skala (m)<input type="number" id="iRange" min="2" max="1500" step="1" value="60" inputmode="numeric"></label>
     <label class="f"><span class="lt">Empfindlichkeit <b id="vThr">60</b></span><input type="range" id="iThr" min="15" max="200" step="1" value="60"></label>
     <label class="f"><span class="lt">Oben ignorieren (Oberflächenrauschen) <b id="vSkip">6 %</b></span><input type="range" id="iSkip" min="0" max="30" step="1" value="6"></label>
@@ -251,7 +255,7 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
 <script>
 (()=>{
 'use strict';
-const VERSION='1.3';
+const VERSION='1.4';
 const $=id=>document.getElementById(id);
 const D2R=Math.PI/180, KLAT=110540;
 const pad=(n,l=6)=>String(n).padStart(l,'0');
@@ -492,32 +496,78 @@ function trackDet(det){
 const ccan=$('ccan');let calTimer=null,drag=null;
 function vidBox(){const cw=ccan.clientWidth,ch=ccan.clientHeight,vw=video.videoWidth||16,vh=video.videoHeight||9,s=Math.min(cw/vw,ch/vh);return{x:(cw-vw*s)/2,y:(ch-vh*s)/2,w:vw*s,h:vh*s}}
 function toNorm(e){const r=ccan.getBoundingClientRect(),b=vidBox();return{x:Math.min(1,Math.max(0,(e.clientX-r.left-b.x)/b.w)),y:Math.min(1,Math.max(0,(e.clientY-r.top-b.y)/b.h))}}
-ccan.addEventListener('pointerdown',e=>{ccan.setPointerCapture(e.pointerId);const p=toNorm(e);drag={a:p,b:p}});
-ccan.addEventListener('pointermove',e=>{if(!drag)return;drag.b=toNorm(e);cfg.cal.rect={x0:Math.min(drag.a.x,drag.b.x),y0:Math.min(drag.a.y,drag.b.y),x1:Math.max(drag.a.x,drag.b.x),y1:Math.max(drag.a.y,drag.b.y)}});
-ccan.addEventListener('pointerup',()=>{drag=null;const r=cfg.cal.rect;if(r&&(r.x1-r.x0<.05||r.y1-r.y0<.05))cfg.cal.rect=null;saveCfg()});
+// Ziehen: an einer Ecke = Ecke verschieben, im Rechteck = alles verschieben, sonst neu aufziehen
+const clamp=v=>Math.min(1,Math.max(0,v));
+ccan.addEventListener('pointerdown',e=>{ccan.setPointerCapture(e.pointerId);const p=toNorm(e),r=cfg.cal.rect,b=vidBox(),tol=28/Math.min(b.w,b.h);
+  if(r){const cs=[['x0','y0'],['x1','y0'],['x0','y1'],['x1','y1']];for(const[kx,ky]of cs){if(Math.hypot((p.x-r[kx])*b.w/b.h,p.y-r[ky])<tol*1.2){drag={mode:'corner',kx,ky};return}}
+    if(p.x>r.x0&&p.x<r.x1&&p.y>r.y0&&p.y<r.y1){drag={mode:'move',p,r:{...r}};return}}
+  drag={mode:'new',a:p,b:p}});
+ccan.addEventListener('pointermove',e=>{if(!drag)return;const p=toNorm(e);
+  if(drag.mode==='new'){drag.b=p;cfg.cal.rect={x0:Math.min(drag.a.x,p.x),y0:Math.min(drag.a.y,p.y),x1:Math.max(drag.a.x,p.x),y1:Math.max(drag.a.y,p.y)}}
+  else if(drag.mode==='corner'){const r=cfg.cal.rect;r[drag.kx]=p.x;r[drag.ky]=p.y;cfg.cal.rect={x0:Math.min(r.x0,r.x1),x1:Math.max(r.x0,r.x1),y0:Math.min(r.y0,r.y1),y1:Math.max(r.y0,r.y1)};
+    if(r.x0>r.x1)drag.kx=drag.kx==='x0'?'x1':'x0';if(r.y0>r.y1)drag.ky=drag.ky==='y0'?'y1':'y0'}
+  else{const q=drag.r,dx=Math.max(-q.x0,Math.min(1-q.x1,p.x-drag.p.x)),dy=Math.max(-q.y0,Math.min(1-q.y1,p.y-drag.p.y));cfg.cal.rect={x0:q.x0+dx,x1:q.x1+dx,y0:q.y0+dy,y1:q.y1+dy}}});
+ccan.addEventListener('pointerup',()=>{drag=null;const r=cfg.cal.rect;if(r&&(r.x1-r.x0<.03||r.y1-r.y0<.03))cfg.cal.rect=null;saveCfg()});
+
+/* Sonarbild automatisch finden: größte blaue Fläche, nach unten bis der farbige Grund endet,
+   rechts bis vor die Skalenlinie bzw. bis dort, wo der Grund noch zu sehen ist. */
+function autoRect(){
+  const vw=video.videoWidth,vh=video.videoHeight;if(!vw)return false;
+  const W=240,H=Math.round(240*vh/vw),c=document.createElement('canvas');c.width=W;c.height=H;const x=c.getContext('2d',{willReadFrequently:true});
+  x.drawImage(video,0,0,W,H);const d=x.getImageData(0,0,W,H).data;
+  const px=(i,j)=>{const k=(j*W+i)*4;return[d[k],d[k+1],d[k+2]]};
+  const isBlue=([r,g,b])=>b>120&&b>r+60&&b>g+35;
+  const isColor=c=>!isBlue(c)&&Math.max(...c)>120;
+  const rowB=[],colB=new Array(W).fill(0);
+  for(let j=0;j<H;j++){let n=0;for(let i=0;i<W;i++)if(isBlue(px(i,j)))n++;rowB.push(n)}
+  // längster Block von Zeilen mit viel Blau
+  let best=[0,-1],cur=-1;for(let j=0;j<=H;j++){const on=j<H&&rowB[j]>W*.12;if(on&&cur<0)cur=j;if(!on&&cur>=0){if(j-cur>best[1]-best[0])best=[cur,j-1];cur=-1}}
+  if(best[1]-best[0]<H*.08)return false;
+  let [y0,y1]=best;
+  for(let j=y0;j<=y1;j++)for(let i=0;i<W;i++)if(isBlue(px(i,j)))colB[i]++;
+  const need=(y1-y0)*.35;let x0=colB.findIndex(v=>v>need),x1=W-1-[...colB].reverse().findIndex(v=>v>need);
+  if(x0<0||x1-x0<W*.08)return false;
+  // nach unten verlängern, solange es farbig bleibt (oranger Grund)
+  while(y1<H-1){let n=0;for(let i=x0;i<=x1;i++)if(isColor(px(i,y1+1)))n++;if(n<(x1-x0)*.55)break;y1++}
+  // senkrechte weiße Skalenlinie suchen (rechte Hälfte)
+  // Skalenlinie: senkrecht, heller als das Blau daneben, darf leicht schräg sein
+  const lum=(i,j)=>{if(i<0||i>=W)return 0;const[r,g]=px(i,j);return r+g};
+  const ja=y0,jb=Math.round(y0+(y1-y0)*.7);let line=-1,bestS=.5;
+  for(let i=Math.round(x0+(x1-x0)*.45);i<=x1;i++){let n=0;
+    for(let j=ja;j<=jb;j++){let mx=0;for(let k=-3;k<=3;k++)mx=Math.max(mx,lum(i+k,j));const base=Math.min(lum(i-8,j),lum(i+8,j));if(mx-base>70)n++}
+    const sc=n/(jb-ja+1);if(sc>bestS){bestS=sc;line=i-3}}
+  let right=line>0?line-Math.round((x1-x0)*.10):x1;
+  // rechts nur so weit, wie unten noch durchgehend Grund zu sehen ist (Ziffern zählen nicht)
+  const ya=Math.round(y1-(y1-y0)*.15);
+  for(let i=right;i>x0;i--){let n=0;for(let j=ya;j<=y1;j++)if(!isBlue(px(i,j)))n++;if(n>=(y1-ya+1)*.7){right=i-2;break}}
+  if(right-x0<W*.06)return false;
+  cfg.cal.rect={x0:x0/W,y0:y0/H,x1:right/W,y1:(y1+1)/H};saveCfg();return true;
+}
+$('bAuto').onclick=()=>{if(!autoRect())showBanner('Kein Sonarbild gefunden. Halt die Kamera gerade aufs Display und probier es nochmal, oder zieh das Rechteck selbst.',5000)};
 const small=document.createElement('canvas'),sctx=small.getContext('2d',{willReadFrequently:true});
 function drawCalib(){
   const dpr=window.devicePixelRatio||1,cw=ccan.clientWidth,ch=ccan.clientHeight;
   if(ccan.width!==cw*dpr){ccan.width=cw*dpr;ccan.height=ch*dpr}
   const ctx=ccan.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,cw,ch);
-  const r=cfg.cal.rect;if(!r)return;const b=vidBox();
+  const r=cfg.cal.rect;if(!r){$('cstat').textContent='Kein Rechteck';$('cstat').classList.remove('ok');return}const b=vidBox();
   const X=x=>b.x+x*b.w,Y=y=>b.y+y*b.h;
   ctx.fillStyle='rgba(0,0,0,.45)';ctx.beginPath();ctx.rect(0,0,cw,ch);ctx.rect(X(r.x0),Y(r.y0),X(r.x1)-X(r.x0),Y(r.y1)-Y(r.y0));ctx.fill('evenodd');
   ctx.strokeStyle='#39d5c4';ctx.lineWidth=2;ctx.strokeRect(X(r.x0),Y(r.y0),X(r.x1)-X(r.x0),Y(r.y1)-Y(r.y0));
+  ctx.fillStyle='#fff';ctx.strokeStyle='#061a20';for(const[a,bq]of[[r.x0,r.y0],[r.x1,r.y0],[r.x0,r.y1],[r.x1,r.y1]]){ctx.beginPath();ctx.arc(X(a),Y(bq),11,0,7);ctx.fill();ctx.stroke()}
   const sy=Y(r.y0)+(Y(r.y1)-Y(r.y0))*cfg.cal.skip/100;ctx.setLineDash([5,5]);ctx.strokeStyle='rgba(255,255,255,.6)';ctx.beginPath();ctx.moveTo(X(r.x0),sy);ctx.lineTo(X(r.x1),sy);ctx.stroke();ctx.setLineDash([]);
   const d=cropDims();if(!d||video.readyState<2)return;
   const w=200,h=Math.round(200*d.h/d.w);small.width=w;small.height=h;sctx.drawImage(video,d.sx,d.sy,d.sw,d.sh,0,0,w,h);
   const img=sctx.getImageData(0,0,w,h);ctx.fillStyle='#ffcf4a';let last=null;
   for(let x=2;x<w-2;x+=3){const res=detectCol(img,x);if(res){const px=X(r.x0)+(x/w)*(X(r.x1)-X(r.x0)),py=Y(r.y0)+res.frac*(Y(r.y1)-Y(r.y0));ctx.fillRect(px-2,py-2,4,4);last=res}}
   const live=detectCol(img,Math.round(w*.985)-1);
-  ctx.font='700 20px "Barlow Condensed",sans-serif';ctx.fillStyle='#fff';
-  ctx.fillText(live?'Grund rechts: ca. '+fmt(live.frac*cfg.cal.range,1)+' m':'Grund rechts: nicht erkannt',X(r.x0)+6,Y(r.y1)-8);
+  const st=$('cstat');st.textContent=live?'Grund erkannt: '+fmt(live.frac*cfg.cal.range,1)+' m':'Grund nicht erkannt';st.classList.toggle('ok',!!live);
 }
 function openCalib(){
   if(!stream){startCam().then(()=>{if(stream)openCalib()});return}
   $('calib').hidden=false;$('cview').prepend(video);video.play().catch(()=>{});
   $('iRange').value=cfg.cal.range;$('iThr').value=cfg.cal.thr;$('vThr').textContent=cfg.cal.thr;$('iSkip').value=cfg.cal.skip;$('vSkip').textContent=cfg.cal.skip+' %';
   calTimer=setInterval(drawCalib,250);
+  if(!cfg.cal.rect){const tryAuto=n=>{if(video.videoWidth&&autoRect())return;if(n>0)setTimeout(()=>tryAuto(n-1),400)};tryAuto(8)}
 }
 function closeCalib(){clearInterval(calTimer);$('calib').hidden=true;$('pip').prepend(video);video.play().catch(()=>{});saveCfg();camUi()}
 $('bCalib').onclick=openCalib;$('bCalibDone').onclick=closeCalib;
