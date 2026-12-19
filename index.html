@@ -49,9 +49,10 @@ button,select,input{font:inherit;color:inherit}
 #gtxt b{display:block;font:700 22px/1.05 'Barlow Condensed',sans-serif}
 #gtxt span{font-size:13px;color:var(--mute)}
 
-#pip{position:absolute;z-index:500;right:calc(var(--safe-r) + 10px);top:calc(var(--safe-t) + 70px);width:120px;aspect-ratio:4/3;border-radius:10px;overflow:hidden;
+#pip{position:absolute;z-index:500;right:calc(var(--safe-r) + 10px);top:calc(var(--safe-t) + 70px);width:112px;aspect-ratio:3/4;border-radius:10px;overflow:hidden;
   border:2px solid var(--line);background:#000}
-#pip video{width:100%;height:100%;object-fit:cover;display:block}
+#pip video{width:100%;height:100%;object-fit:contain;display:block}
+#pip canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 #pip .rec{position:absolute;left:6px;top:6px;width:10px;height:10px;border-radius:50%;background:var(--coral);box-shadow:0 0 0 3px rgba(255,106,61,.3)}
 
 #flash{position:absolute;z-index:600;left:50%;top:45%;transform:translate(-50%,-50%);background:var(--coral);color:#1a0a05;
@@ -133,7 +134,7 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
       <svg viewBox="0 0 40 40" id="garrow"><circle cx="20" cy="20" r="19" fill="#0f3440" stroke="#1d4e5c"/><path id="gpath" d="M20 8 L30 26 L20 21 L10 26 Z" fill="#ff6a3d"/></svg>
       <div id="gtxt"><b>–</b><span>–</span></div>
     </div>
-    <div id="pip" hidden><video id="cam" playsinline muted autoplay></video><i class="rec" id="recdot" hidden></i></div>
+    <div id="pip" hidden><video id="cam" playsinline muted autoplay></video><canvas id="pipc"></canvas><i class="rec" id="recdot" hidden></i></div>
     <div id="flash" hidden>BAJA!</div>
     <div id="banner" hidden></div>
     <div class="mapbtns">
@@ -240,6 +241,7 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
     <label class="f">Tiefe am unteren Rand der Skala (m)<input type="number" id="iRange" min="2" max="1500" step="1" value="60" inputmode="numeric"></label>
     <label class="f"><span class="lt">Empfindlichkeit <b id="vThr">60</b></span><input type="range" id="iThr" min="15" max="200" step="1" value="60"></label>
     <label class="f"><span class="lt">Oben ignorieren (Oberflächenrauschen) <b id="vSkip">6 %</b></span><input type="range" id="iSkip" min="0" max="30" step="1" value="6"></label>
+    <p class="note" style="color:#cfe">Wichtig: Danach darf sich das Handy nicht mehr bewegen. Wenn doch, Rechteck neu ziehen. Den Tiefenwert unten muss dein Plotter fest eingestellt haben, nicht auf Automatisch.</p>
     <div class="row"><button class="btn pri" id="bCalibDone">Fertig</button></div>
   </div>
 </div>
@@ -249,7 +251,7 @@ h3{margin:4px 0 -4px;font:600 15px 'Barlow',sans-serif;color:var(--mute)}
 <script>
 (()=>{
 'use strict';
-const VERSION='1.2';
+const VERSION='1.3';
 const $=id=>document.getElementById(id);
 const D2R=Math.PI/180, KLAT=110540;
 const pad=(n,l=6)=>String(n).padStart(l,'0');
@@ -464,6 +466,28 @@ function liveDetect(){const d=grabCrop();if(!d)return null;
   const x=Math.max(1,Math.round(d.w*.985)-1);const img=cctx.getImageData(x-1,0,3,d.h);const r=detectCol(img,1);
   return r?{depth:r.frac*cfg.cal.range,hard:r.hard}:null}
 
+/* ---------- Mini-Vorschau: Rechteck + erkannter Grund ---------- */
+const pipc=$('pipc');let detHist=[],lastDetWarn=0;
+function drawPip(det){
+  if($('pip').hidden||!$('pip').contains(video))return;
+  const dpr=window.devicePixelRatio||1,cw=pipc.clientWidth,ch=pipc.clientHeight;if(!cw)return;
+  if(pipc.width!==cw*dpr){pipc.width=cw*dpr;pipc.height=ch*dpr}
+  const c=pipc.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,cw,ch);
+  const r=cfg.cal.rect,vw=video.videoWidth,vh=video.videoHeight;if(!r||!vw)return;
+  const sc=Math.min(cw/vw,ch/vh),ox=(cw-vw*sc)/2,oy=(ch-vh*sc)/2;
+  const x0=ox+r.x0*vw*sc,y0=oy+r.y0*vh*sc,x1=ox+r.x1*vw*sc,y1=oy+r.y1*vh*sc;
+  c.lineWidth=2;c.strokeStyle=det?'#39d5c4':'#ff6a3d';c.strokeRect(x0,y0,x1-x0,y1-y0);
+  if(det){const y=y0+det.depth/cfg.cal.range*(y1-y0);c.fillStyle='#ffcf4a';c.beginPath();c.arc(x1,y,4,0,7);c.fill()}
+}
+setInterval(()=>{if(!recording&&stream&&cfg.cal.rect&&$('calib').hidden){const d=liveDetect();drawPip(d);$('hDep').querySelector('b').textContent=d?fmt(d.depth,1):'–'}},500);
+function trackDet(det){
+  detHist.push(!!det);if(detHist.length>60)detHist.shift();
+  const rate=detHist.filter(Boolean).length/detHist.length;
+  $('hDep').className='hv'+(detHist.length>10&&rate<.6?' bad':'');
+  if(recording&&detHist.length>=30&&rate<.5&&Date.now()-lastDetWarn>60000){lastDetWarn=Date.now();
+    showBanner('Der Grund wird oft nicht erkannt. Hat sich das Handy bewegt? Prüf unter „Plotter“, ob das Rechteck noch auf dem Sonarbild liegt.',8000)}
+}
+
 /* ---------- Calibration UI ---------- */
 const ccan=$('ccan');let calTimer=null,drag=null;
 function vidBox(){const cw=ccan.clientWidth,ch=ccan.clientHeight,vw=video.videoWidth||16,vh=video.videoHeight||9,s=Math.min(cw/vw,ch/vh);return{x:(cw-vw*s)/2,y:(ch-vh*s)/2,w:vw*s,h:vh*s}}
@@ -535,6 +559,7 @@ function tick(){
   const prev=ses.rows[ses.rows.length-1];ses.rows.push(row);dirty=true;
   if(F()&&G.grid&&okPair(prev,row)){stampSeg(prev,row);drawCov()}
   $('hDep').querySelector('b').textContent=det?fmt(det.depth,1):'–';
+  if(stream&&cfg.cal.rect){drawPip(det);trackDet(det)}
   // auto mark
   if(det){depthHist.push({t:now,d:det.depth});while(depthHist.length&&now-depthHist[0].t>20000)depthHist.shift();
     if(cfg.autoMark&&now-lastAutoMark>15000){
